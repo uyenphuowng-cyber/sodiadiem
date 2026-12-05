@@ -107,9 +107,9 @@ function load() {
   takeSnap();
 }
 /* Mỗi lần lưu: so với ảnh chụp trước để biết quán nào vừa sửa / vừa xóa (phục vụ đồng bộ nhiều máy). */
-let snap = new Map(), snapTh = "";
+let snap = new Map(), snapTh = "", snapLm = "";
 const keyOf = p => { const { updatedAt, ...r } = p; return JSON.stringify(r); };
-function takeSnap() { snap = new Map(db.places.map(p => [p.id, keyOf(p)])); snapTh = JSON.stringify(db.th); }
+function takeSnap() { snap = new Map(db.places.map(p => [p.id, keyOf(p)])); snapTh = JSON.stringify(db.th); snapLm = JSON.stringify(db.lm || {}); }
 function save(fromSync = false) {
   if (!fromSync) {
     const now = Date.now(), seen = new Set(); let ch = false;
@@ -117,6 +117,7 @@ function save(fromSync = false) {
     for (const p of db.places) { seen.add(p.id); if (snap.get(p.id) !== keyOf(p)) { p.updatedAt = Math.max(now, (p.updatedAt || 0) + 1); ch = true; } }
     for (const id of snap.keys()) if (!seen.has(id)) { db.del[id] = now; ch = true; }
     if (JSON.stringify(db.th) !== snapTh) { db.thAt = now; ch = true; }
+    if (JSON.stringify(db.lm || {}) !== snapLm) { db.lmAt = now; ch = true; }
     if (ch) { db.dirty = true; scheduleSync(); }
   }
   takeSnap();
@@ -429,7 +430,7 @@ function readHash() {
   st.p = sp.has("p") ? +sp.get("p") : null;
   st.c = sp.get("c") || "";
   st.l = sp.get("l");
-  st.g = ["loai", "gan"].includes(sp.get("g")) ? sp.get("g") : "gia";
+  st.g = ["loai", "gan", "map"].includes(sp.get("g")) ? sp.get("g") : "gia";
 }
 function hashFor(path, o = {}) {
   const v = Object.assign({ p: st.p, c: st.c, l: st.l, g: st.g }, o);
@@ -504,13 +505,6 @@ function tabsHtml(scope) {
   h += `<div class="tabs" role="toolbar" aria-label="Lọc theo giá"><button class="tab" data-p="" aria-pressed="${st.p == null}">Mọi mức giá <span class="n">${sp.length}</span></button>`;
   for (const t of TIER_ORDER) h += `<button class="tab" data-p="${t}" aria-pressed="${st.p === t}" style="--tc:${tierVar(t)}" ${c[t] || st.p === t ? "" : "disabled"}><span class="sym">${T[t].sym}</span>${esc(T[t].name)} <span class="n">${c[t]}</span></button>`;
   h += "</div>";
-  // danh sách Google Maps
-  const lists = [...new Set(db.places.flatMap(p => p.lists || []))].sort(cmpVi);
-  if (lists.length > 1) {
-    h += `<div class="tabs sm" role="toolbar" aria-label="Lọc theo danh sách"><button class="tab" data-l="" aria-pressed="${!st.l}">Mọi danh sách</button>`;
-    for (const l of lists) h += `<button class="tab" data-l="${esc(l)}" aria-pressed="${st.l === l}">${esc(l)}</button>`;
-    h += "</div>";
-  }
   return `<div class="filters">${h}</div>`;
 }
 function rowHtml(p, level) {
@@ -577,7 +571,34 @@ function childCards(scope, level) {
     </button>`;
   }).join("");
 }
-function render() { renderView(); hydratePics(main); }
+function render() { pendingMap = null; renderView(); hydratePics(main); if (pendingMap) drawMap(pendingMap); }
+let pendingMap = null, leafletMap = null;
+function mapSection(list) {
+  pendingMap = list;
+  const n = list.filter(hasXY).length;
+  return `<div class="mapbox"><div id="map" class="map"></div><p class="hint">${n}/${list.length} địa điểm có tọa độ hiện trên bản đồ${n < list.length ? " — mục còn lại: dùng “Tìm địa chỉ tự động”" : ""}. Chạm ghim để xem quán.</p></div>`;
+}
+async function drawMap(list) {
+  try {
+    if (!window.L) {
+      const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"; document.head.appendChild(css);
+      await loadScript("https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js");
+    }
+    const el = $("#map"); if (!el) return;
+    if (leafletMap) { leafletMap.remove(); leafletMap = null; }
+    const pts = list.filter(hasXY);
+    leafletMap = L.map(el, { zoomControl: true, attributionControl: true }).setView(pts.length ? [pts[0].lat, pts[0].lng] : [10.776, 106.7], 13);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(leafletMap);
+    const T = tiers();
+    for (const p of pts) {
+      const s = menuStats(p), ic = (p.lists || []).length ? catInfo(p.cat).icon : "📍";
+      L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "pinm", html: `<span><i>${ic}</i></span>`, iconSize: [34, 34], iconAnchor: [17, 34] }) })
+        .addTo(leafletMap).bindPopup(`<b>${esc(p.name)}</b><br><small>${esc(p.address || [p.area, p.district].filter(Boolean).join(", "))}</small><br>${s.n ? T[s.tier].sym + " " + esc(rangeText(s)) + " · " : ""}${travel(p) ? fmtMin(travel(p).min) + " " + MODES[tmode][0] : ""}<br><button class="pill sm" data-open="${p.id}">Xem chi tiết</button>`);
+    }
+    if (origin) L.circleMarker([origin.lat, origin.lng], { radius: 8, color: "#6a6fe0", fillOpacity: .9 }).addTo(leafletMap).bindPopup(esc(origin.name));
+    if (pts.length > 1) leafletMap.fitBounds(pts.map(p => [p.lat, p.lng]), { padding: [30, 30], maxZoom: 16 });
+  } catch (e) { const el = $("#map"); if (el) el.innerHTML = `<p class="hint" style="padding:16px">Không tải được bản đồ (${esc(e.message)}).</p>`; }
+}
 function renderView() {
   updateDatalists();
   crumbs();
@@ -590,21 +611,22 @@ function renderView() {
     if (!db.places.length) { main.innerHTML = welcomeHtml(); renderSelbar(); return; }
     const regions = new Set(db.places.map(p => p.region).filter(Boolean)).size;
     const unsorted = db.places.filter(p => !p.region).length, noMenu = db.places.filter(p => !ptier(p)).length, noCat = db.places.filter(p => !CAT[p.cat]).length;
-    if (st.l) h += `<section class="head"><div class="t"><span class="kicker">Danh sách</span><h1>${esc(st.l)}</h1><p>${scopeAll.filter(p => (p.lists || []).includes(st.l)).length} địa điểm · chọn vùng → quận → phường</p></div><div class="acts" style="display:flex"><button class="pill" data-l="">${I.x}Tất cả danh sách</button></div></section>`;
-    else h += `<section class="head"><div class="t"><span class="kicker">Mục lục</span><h1>Các vùng đã lưu</h1><p><span class="only-desk">Bấm vào một vùng để mở; bấm ‹ hoặc Esc để quay ra.</span><span class="only-mob">Chạm để mở · vuốt từ mép trái để quay ra · giữ lâu một quán để chọn nhiều.</span></p></div>
+    if (st.l) h += `<section class="head"><div class="t"><span class="kicker">Danh sách</span><h1><span class="hic">${esc(listInfo(st.l).ic)}</span> ${esc(st.l)}</h1><p>${scopeAll.filter(p => (p.lists || []).includes(st.l)).length} địa điểm · chọn vùng → quận → phường</p></div><div class="acts" style="display:flex"><button class="pill" data-l="">${I.x}Tất cả danh sách</button></div></section>`;
+    else h += `<section class="head"><div class="t"><span class="kicker">Sổ địa điểm</span><h1>Đã lưu</h1><p>${db.places.length} địa điểm · ${regions} vùng</p></div>
       <div class="acts"><button class="pill" data-act="select">${I.check}${st.sel ? "Thôi chọn" : "Chọn nhiều"}</button></div></section>
+      ${listCards()}
       <div class="stats"><div class="stat"><b>${db.places.length}</b><small>địa điểm</small></div><div class="stat"><b>${regions}</b><small>vùng</small></div>
       ${unsorted ? `<button class="stat" data-child="~"><b>${unsorted}</b><small>chưa phân vùng ›</small></button>` : ""}
       ${noCat ? `<button class="stat" data-act="nocat"><b>${noCat}</b><small>chưa phân loại ›</small></button>` : ""}
       ${noMenu ? `<button class="stat" data-act="nomenu"><b>${noMenu}</b><small>chưa có thực đơn ›</small></button>` : ""}</div>`;
-    if (!st.l) h += listCards();
     const nofill = db.places.filter(p => !p.region && !notPlace(p)).length;
     if (nofill && !st.l) h += `<div class="demo-note"><span><b>${nofill} địa điểm chưa có vùng / quận / phường</b> (danh sách Google thường không kèm địa chỉ).</span><button class="pill primary" data-act="fill">${I.wand}Tìm địa chỉ tự động</button></div>`;
     const junk = db.places.filter(notPlace).length;
     if (junk) h += `<div class="demo-note"><span><b>${junk} mục không phải địa điểm</b> (ảnh, bài viết, trang web bạn lưu từ Google) bị nhập lẫn vào.</span><button class="pill danger" data-act="deljunk">${I.trash}Xóa ${junk} mục này</button></div>`;
     if (db.places.some(p => p.src === "demo")) h += `<div class="demo-note"><span>Đang có <b>dữ liệu mẫu</b> để xem thử. Nhập dữ liệu thật từ Google Maps rồi xóa mẫu đi.</span><button class="pill" data-act="cleardemo">${I.trash}Xóa dữ liệu mẫu</button></div>`;
-    h += tabsHtml(scopeAll);
-    h += `<div class="grid">${childCards(scope, 0)}<button class="nbc add" data-act="import">${I.plus}<span>Thêm / nhập địa điểm</span></button></div>`;
+    if (st.l || st.p != null || st.c) h += tabsHtml(scopeAll);
+    h += `<div class="sec-h"><h2>${st.l ? "Theo khu vực" : "Tất cả theo khu vực"}</h2><span class="line"></span></div>`;
+    h += `<div class="grid">${childCards(scope, 0)}${st.l ? "" : `<button class="nbc add" data-act="import">${I.plus}<span>Thêm / nhập địa điểm</span></button>`}</div>`;
     if (!scope.length) h += `<div class="empty">Không có địa điểm nào khớp bộ lọc.</div>`;
     else if (st.p != null || st.c || st.l) h += listHead(scope) + sections(scope, 0);
   } else {
@@ -626,19 +648,58 @@ function renderView() {
   main.innerHTML = h;
   renderSelbar();
 }
-const sections = (list, level) => st.g === "gan" ? nearSections(list, level) : st.g === "loai" ? typeSections(list, level) : tierSections(list, level);
-const LIST_IC = l => /muốn|want/i.test(l) ? "🚩" : /yêu thích|favo/i.test(l) ? "❤️" : /sao|star/i.test(l) ? "⭐" : /mặc định|default/i.test(l) ? "🔖" : /nhăm|ăn|food|quán/i.test(l) ? "🍲" : /du lịch|travel/i.test(l) ? "🧳" : "📋";
-function listCards() {
+const sections = (list, level) => st.g === "map" ? mapSection(list) : st.g === "gan" ? nearSections(list, level) : st.g === "loai" ? typeSections(list, level) : tierSections(list, level);
+const OWN_ORDER = ["địa điểm muốn đến", "muốn đến", "saved places", "danh sách mặc định", "đã gắn sao", "mục ưa thích", "địa điểm yêu thích", "yêu thích", "đã đi", "kế hoạch du lịch", "địa điểm có gắn dấu sao", "có nhãn"];
+const firstEmoji = l => { const m = String(l).match(/^\s*(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)/u); return m ? m[1] : ""; };
+function listInfo(l) {
+  const m = (db.lm || {})[l] || {};
+  const follow = m.k ? m.k === "follow" : db.places.some(p => p.src === "list" && (p.lists || []).includes(l));
+  const oi = OWN_ORDER.indexOf(l.toLowerCase());
+  return { name: l, ic: m.ic || firstEmoji(l) || LIST_IC(l), follow, o: m.o != null ? m.o : (oi >= 0 ? oi : 100) };
+}
+/* tên danh sách có emoji ở đầu (vd “🥘 nhăm nhăm”) → tách emoji làm sticker */
+function cleanListName(l) {
+  l = String(l || "").replace(/\s+/g, " ").trim();
+  const e = firstEmoji(l), rest = e ? l.slice(e.length).trim() : l;
+  return { name: rest || l, ic: e };
+}
+function setListMeta(l, patch) { db.lm = db.lm || {}; db.lm[l] = Object.assign({}, db.lm[l] || {}, patch); save(); }
+const LIST_IC = l => /muốn|want/i.test(l) ? "🚩" : /ưa thích|yêu thích|favo/i.test(l) ? "❤️" : /sao|star/i.test(l) ? "⭐" : /mặc định|default|saved/i.test(l) ? "🔖" : /^đã đi/i.test(l) ? "🍵" : /du lịch|travel/i.test(l) ? "🧳" : /cafe|cà phê|coffee/i.test(l) ? "☕" : /ực|uống|trà|drink/i.test(l) ? "🥤" : /nhăm|ăn|food|quán/i.test(l) ? "🥘" : /chơi|play/i.test(l) ? "🎡" : /váy|áo|shop|mua/i.test(l) ? "👗" : /q\d|quận|gò vấp|bình|thủ đức|củ chi|pn|tb|bt/i.test(l) ? "📍" : "📋";
+function allLists() {
   const m = new Map(); for (const p of db.places) for (const l of p.lists || []) m.set(l, (m.get(l) || 0) + 1);
-  if (!m.size) return "";
-  const ls = [...m].sort((a, b) => b[1] - a[1] || cmpVi(a[0], b[0]));
-  return `<div class="sec-h"><h2>Danh sách của bạn</h2><span class="line"></span><button class="pill" data-act="sharedlist">${I.plus}Thêm danh sách chia sẻ</button></div>
-    <div class="lcards">${ls.map(([l, n]) => `<button class="lcard" data-l="${esc(l)}" style="--c:${colorFor(l)}"><span class="li">${LIST_IC(l)}</span><b>${esc(l)}</b><small>${n} địa điểm</small></button>`).join("")}</div>
-    <div class="sec-h"><h2>Theo khu vực</h2><span class="line"></span></div>`;
+  return [...m].map(([l, n]) => ({ ...listInfo(l), n })).sort((a, b) => a.o - b.o || cmpVi(a.name, b.name));
+}
+function listCards() {
+  const ls = allLists(); if (!ls.length) return "";
+  const row = x => `<button class="lrow" data-l="${esc(x.name)}"><span class="li">${esc(x.ic)}</span><span class="lt"><b>${esc(x.name.replace(firstEmoji(x.name), "").trim() || x.name)}</b><small>${x.n} địa điểm</small></span>${I.chev}</button>`;
+  const own = ls.filter(x => !x.follow), fol = ls.filter(x => x.follow);
+  return `<section class="lsec"><div class="sec-h"><h2>Danh sách của bạn</h2><span class="line"></span><button class="pill sm" data-act="editlists">Sắp xếp / sticker</button></div>
+    ${own.length ? `<div class="lrows">${own.map(row).join("")}</div>` : ""}
+    <div class="sec-h"><h2>Những danh sách bạn đã lưu</h2><span class="line"></span></div>
+    ${fol.length ? `<div class="lrows">${fol.map(row).join("")}</div>` : `<p class="hint">Danh sách theo dõi (như “nhăm nhăm”, “Cafe”) không có trong Takeout.</p>`}
+    <button class="pill primary" data-act="sharedlist">${I.plus}Thêm danh sách đã lưu từ Google Maps</button></section>`;
+}
+function openEditLists() {
+  const ls = allLists();
+  openModal(`${dlgHead("Sắp xếp danh sách")}
+    <p class="hint">Đổi sticker (gõ 1 emoji), kéo lên/xuống, chọn nhóm. Đồng bộ theo tài khoản Google.</p>
+    <div class="elist">${ls.map((x, i) => `<div class="erow" data-ln="${esc(x.name)}"><input class="eic" maxlength="4" value="${esc(x.ic)}" aria-label="Sticker"><span class="en">${esc(x.name)}<small>${x.n} địa điểm</small></span>
+      <select class="ek" aria-label="Nhóm"><option value="own" ${x.follow ? "" : "selected"}>Của bạn</option><option value="follow" ${x.follow ? "selected" : ""}>Đã lưu</option></select>
+      <button class="ic" data-mv="-1" aria-label="Lên">${I.up}</button><button class="ic" data-mv="1" aria-label="Xuống" style="transform:rotate(180deg)">${I.up}</button></div>`).join("")}</div>
+    <div class="btns"><button class="pill primary" data-close>${I.check}Xong</button></div>`, "Sắp xếp danh sách");
+  const box = $(".elist", modalBody);
+  const persist = () => $$(".erow", box).forEach((r, i) => setListMeta(r.dataset.ln, { o: i, ic: $(".eic", r).value.trim() || undefined, k: $(".ek", r).value }));
+  box.addEventListener("change", persist);
+  box.addEventListener("click", e => {
+    const b = e.target.closest("[data-mv]"); if (!b) return;
+    const r = b.closest(".erow"); const sib = +b.dataset.mv < 0 ? r.previousElementSibling : r.nextElementSibling;
+    if (sib) { +b.dataset.mv < 0 ? box.insertBefore(r, sib) : box.insertBefore(sib, r); persist(); }
+  });
+  modalClose = () => render();
 }
 function listHead(scope) {
   return `${originBar()}<div class="sec-h"><h2>Địa điểm</h2><span class="line"></span>
-    <div class="seg sm" role="group" aria-label="Xếp theo"><button data-g="gia" aria-pressed="${st.g === "gia"}">₫ Giá</button><button data-g="loai" aria-pressed="${st.g === "loai"}">${I.tag}Loại</button><button data-g="gan" aria-pressed="${st.g === "gan"}">${I.pin}Gần</button></div>
+    <div class="seg sm" role="group" aria-label="Xếp theo"><button data-g="gia" aria-pressed="${st.g === "gia"}">₫ Giá</button><button data-g="loai" aria-pressed="${st.g === "loai"}">${I.tag}Loại</button><button data-g="gan" aria-pressed="${st.g === "gan"}">${I.pin}Gần</button><button data-g="map" aria-pressed="${st.g === "map"}">${I.map}Bản đồ</button></div>
     ${st.sel ? `<button class="pill" data-act="selall">Chọn tất cả ${scope.length}</button>` : ""}</div>`;
 }
 function renderSearch() {
@@ -1173,14 +1234,16 @@ function mergeRemote(r) {
   for (const p of db.places) map.set(p.id, p);
   for (const q of r.places || []) { const p = map.get(q.id); if (!p || (q.updatedAt || 0) > (p.updatedAt || 0)) map.set(q.id, q); }
   const places = [...map.values()].filter(p => !(del[p.id] >= (p.updatedAt || 0)));
+  const remoteLm = (r.lmAt || 0) > (db.lmAt || 0);
+  const lm = remoteLm ? r.lm || {} : db.lm || {}, lmAt = Math.max(r.lmAt || 0, db.lmAt || 0);
   const remoteTh = (r.thAt || 0) > (db.thAt || 0);
   const th = remoteTh ? r.th : db.th, thAt = Math.max(r.thAt || 0, db.thAt || 0);
   const cut = Date.now() - 200 * 864e5; for (const k in del) if (del[k] < cut) delete del[k];
   const m = canon(places);
   return {
-    places, th, thAt, del,
-    localChanged: m !== canon(db.places) || remoteTh,
-    remoteChanged: m !== canon(r.places || []) || JSON.stringify(th) !== JSON.stringify(r.th) || Object.keys(del).length !== Object.keys(r.del || {}).length,
+    places, th, thAt, del, lm, lmAt,
+    localChanged: m !== canon(db.places) || remoteTh || remoteLm,
+    remoteChanged: m !== canon(r.places || []) || JSON.stringify(th) !== JSON.stringify(r.th) || JSON.stringify(lm) !== JSON.stringify(r.lm || {}) || Object.keys(del).length !== Object.keys(r.del || {}).length,
   };
 }
 let syncing = null, syncAgain = false, syncT;
@@ -1213,12 +1276,12 @@ async function sync(manual = false) {
       if (fid) remote = await (await gfetch(`${DRV}/files/${fid}?alt=media`)).json();
       const m = mergeRemote(remote);
       if (m.localChanged) {
-        db.places = m.places.map(migrate); db.th = m.th; db.thAt = m.thAt; db.del = m.del;
+        db.places = m.places.map(migrate); db.th = m.th; db.thAt = m.thAt; db.del = m.del; db.lm = m.lm; db.lmAt = m.lmAt;
         save(true);
         if (sheetId && !byId(sheetId)) closeSheet(); else render();
       } else { db.del = m.del; }
       if (m.remoteChanged || !fid) {
-        const out = { app: "sodiadiem", version: 3, savedAt: new Date().toISOString(), th: db.th, thAt: db.thAt || 0, del: db.del, places: db.places };
+        const out = { app: "sodiadiem", version: 3, savedAt: new Date().toISOString(), th: db.th, thAt: db.thAt || 0, lm: db.lm || {}, lmAt: db.lmAt || 0, del: db.del, places: db.places };
         const j = await dPut("sodiadiem.json", new Blob([JSON.stringify(out)], { type: "application/json" }), fid);
         if (!fid && j.id) drive.fmap.set("sodiadiem.json", j.id);
       }
@@ -1569,8 +1632,34 @@ function parseGoogleList(text) {
   }
   return { listName, places: out };
 }
+function bookmarklet() {
+  const app = location.origin + location.pathname.replace(/index\.html$/, "");
+  const code = `(async()=>{const h=location.href;const m=h.match(/placelists\\/list\\/([\\w-]{12,})/)||h.match(/!2s([\\w-]{12,})/);if(!/google\\./.test(location.host)||!m){alert('Sổ Địa Điểm: hãy mở một danh sách trong Google Maps (máy tính) rồi bấm lại.');return}const id=m[1];let t='';for(const pb of ['!1m4!1s'+id+'!2e1!3m1!1e1!2e2!3e2!4i2000!16b1','!1m1!1s'+id+'!2e2!3e2!4i500!16b1']){try{const r=await fetch('/maps/preview/entitylist/getlist?authuser=0&hl=vi&gl=vn&pb='+pb);if(r.ok){t=await r.text();if(t.length>300)break}}catch(e){}}if(t.length<300){alert('Sổ Địa Điểm: Google không trả dữ liệu danh sách này.');return}const h1=document.querySelector('h1');const name=h1?h1.innerText.trim():'';const w=window.open('${app}#/','sodiadiem');let n=0,ok=false;addEventListener('message',e=>{if(e.data&&e.data.sddOk){ok=true;}});const iv=setInterval(()=>{if(ok||++n>40){clearInterval(iv);return}w.postMessage({sdd:1,name,text:t},'${location.origin}')},600)})()`;
+  return "javascript:" + encodeURIComponent(code);
+}
+let lastImportKey = "";
+window.addEventListener("message", e => {
+  const d = e.data;
+  if (!d || !d.sdd || !/^https:\/\/www\.google\.[a-z.]+$/.test(e.origin)) return;
+  try { e.source.postMessage({ sddOk: 1 }, e.origin); } catch (err) { /* bỏ qua */ }
+  const key = (d.name || "") + d.text.length; if (key === lastImportKey) return; lastImportKey = key;
+  try {
+    const r = parseGoogleList(String(d.text));
+    if (!r.places.length) throw new Error("không đọc được địa điểm nào");
+    const cl = cleanListName(d.name || r.listName || "Danh sách đã lưu"), list = cl.name;
+    const out = { add: 0, upd: 0 };
+    for (const p of r.places) upsert({ ...p, src: "list" }, list, out);
+    setListMeta(list, cl.ic ? { k: "follow", ic: cl.ic } : { k: "follow" });
+    save(); go([], { l: list, p: null, c: "" });
+    toast(`Đã nhập “${list}”: ${out.add} mới, ${out.upd} cập nhật (${r.places.length} địa điểm)`);
+  } catch (err) { toast("Không nhập được danh sách: " + err.message); }
+});
 function openSharedImport(box) {
-  box.innerHTML = `<p>Danh sách bạn <b>theo dõi / được chia sẻ</b> (như “nhăm nhăm”, “Q3 - PN - TB”) <b>không có trong Google Takeout</b>. Nhập từng danh sách theo 3 bước — làm trên <b>máy tính</b> (Chrome/Edge):</p>
+  box.innerHTML = `<div class="stp fast"><b>⚡ Cách nhanh nhất (máy tính, Chrome/Edge) — làm 1 lần:</b>
+      <span>Bật thanh dấu trang (<b>Ctrl+Shift+B</b>), rồi <b>kéo nút này lên thanh dấu trang</b>: <a class="pill primary bm" href="${esc(bookmarklet())}" onclick="event.preventDefault();alert('Hãy KÉO nút này lên thanh dấu trang, đừng bấm.')">📥 Nhập vào Sổ</a></span>
+      <span>Sau đó mỗi danh sách: mở Google Maps trên máy tính → <b>Đã lưu</b> → bấm vào danh sách (vd “nhăm nhăm”) → bấm dấu trang <b>📥 Nhập vào Sổ</b>. Sổ tự mở và nhập cả danh sách, đúng tên.</span></div>
+    <p class="hint" style="text-align:center">— hoặc làm tay —</p>
+    <p>Danh sách bạn <b>theo dõi / được chia sẻ</b> (như “nhăm nhăm”, “Q3 - PN - TB”) <b>không có trong Google Takeout</b>. Nhập từng danh sách theo 3 bước — làm trên <b>máy tính</b> (Chrome/Edge):</p>
     <div class="stp"><b>Bước 1.</b> Dán link chia sẻ của danh sách (lấy trong app Google Maps: Đã lưu → <b>⋯</b> → <b>Chia sẻ</b>).
       <div class="row2"><input id="slUrl" placeholder="https://maps.app.goo.gl/…" autocomplete="off"><button class="pill" data-sl="paste1">Dán</button></div>
       <div id="slStep1" class="hint"></div></div>
@@ -1610,9 +1699,10 @@ function openSharedImport(box) {
     try {
       const r = parseGoogleList(raw);
       if (!r.places.length) throw new Error("không đọc được địa điểm nào");
-      const list = $("#slName", box).value.trim() || r.listName || "Danh sách chia sẻ";
+      const cl = cleanListName($("#slName", box).value.trim() || r.listName || "Danh sách chia sẻ"), list = cl.name;
       const out = { add: 0, upd: 0 };
       for (const p of r.places) upsert({ ...p, src: "list" }, list, out);
+      setListMeta(list, cl.ic ? { k: "follow", ic: cl.ic } : { k: "follow" });
       save(); render();
       res.innerHTML = `<b>Xong!</b> Danh sách <b>${esc(list)}</b>: thêm mới ${out.add}, cập nhật ${out.upd} (đọc được ${r.places.length} địa điểm). <a href="${hashFor([], { l: list, p: null, c: "" })}" data-close>Mở danh sách ›</a>`;
     } catch (err) { res.innerHTML = `Lỗi: ${esc(err.message)}. Hãy chắc là đã chép <b>toàn bộ</b> trang dữ liệu (Ctrl+A rồi Ctrl+C). Nếu vẫn lỗi, chụp màn hình tab dữ liệu gửi cho người làm app.`; }
@@ -1669,7 +1759,8 @@ function openGKey() {
   modalBody.addEventListener("click", e => {
     if (!e.target.closest("[data-k]")) return;
     const v = $("[name=gk]", modalBody).value.trim();
-    if (v && !/^AIza[\w-]{30,}$/.test(v)) return toast("Khóa phải bắt đầu bằng AIza…");
+    if (v && /^AQ\./.test(v)) return toast("Đây là khóa Gemini (AI Studio), không dùng được cho Google Maps — tạo khóa mới trong Google Cloud → Credentials");
+    if (v && !/^AIza[\w-]{30,}$/.test(v)) return toast("Khóa Places phải bắt đầu bằng AIza…");
     lsSet("sodiadiem.cfg.placesApiKey", v); closeModal(); toast(v ? "Đã lưu — mở quán là tự hiện ảnh & đánh giá" : "Đã xóa khóa");
     if (sheetId) openPlace(sheetId);
   });
@@ -1767,6 +1858,7 @@ document.addEventListener("click", e => {
   else if (act === "origin") openOrigin();
   else if (act === "fill") openFill();
   else if (act === "sharedlist") openImport("shared");
+  else if (act === "editlists") openEditLists();
   else if (act === "deljunk") { const n = db.places.filter(notPlace).length; askConfirm(`Xóa ${n} mục không phải địa điểm (ảnh, bài viết, trang web)? Các địa điểm thật vẫn giữ nguyên.`, "Xóa").then(ok => { if (ok) { db.places = db.places.filter(p => !notPlace(p)); save(); go([]); toast(`Đã xóa ${n} mục`); } }); }
   else if (act === "cleardemo") { db.places = db.places.filter(p => p.src !== "demo"); save(); go([]); toast("Đã xóa dữ liệu mẫu"); }
   else if (act === "up") up();

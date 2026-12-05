@@ -497,6 +497,36 @@ body.lb-open{overflow:hidden}
 .row2{display:flex;gap:8px;align-items:flex-start}
 .row2 input,.row2 textarea{flex:1;min-width:0;border:1px solid var(--line);background:var(--panel-solid);border-radius:12px;padding:9px 12px;color:var(--ink);font-size:15px;outline:none}
 .row2 textarea{resize:vertical}
+/* danh sách kiểu Google Maps */
+.lsec{display:grid;gap:12px}
+.lrows{display:grid;background:var(--panel);border-radius:20px;overflow:hidden;box-shadow:var(--shadow)}
+.lrow{display:flex;align-items:center;gap:14px;border:0;background:none;padding:12px 14px;min-height:64px;text-align:left;color:var(--ink);border-top:1px solid var(--line)}
+.lrow:first-child{border-top:0}
+.lrow:active,.lrow:hover{background:var(--hover)}
+.lrow .li{width:42px;height:42px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:22px;background:color-mix(in srgb,var(--p-lilac) 40%,var(--panel-solid))}
+.lrow .lt{flex:1;min-width:0;display:grid}
+.lrow .lt b{font-weight:600;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lrow .lt small{color:var(--muted);font-size:13px}
+.lrow svg.i{color:var(--muted)}
+.lsec>.pill.primary{justify-self:start}
+.pill.sm{padding:5px 12px;font-size:13px;min-height:0!important}
+.hic{font-size:.85em}
+.elist{display:grid;gap:6px}
+.erow{display:flex;align-items:center;gap:8px;background:var(--panel2);border-radius:14px;padding:6px 8px}
+.eic{width:48px;text-align:center;font-size:22px;border:1px solid var(--line);border-radius:10px;background:var(--panel-solid);padding:4px}
+.en{flex:1;min-width:0;display:grid;font-size:14.5px;overflow:hidden}
+.en small{color:var(--muted);font-size:12px}
+.ek{border:1px solid var(--line);border-radius:10px;background:var(--panel-solid);padding:6px;font-size:13px;color:var(--ink)}
+.mapbox{display:grid;gap:8px}
+.map{position:relative;isolation:isolate;height:min(62vh,560px);border-radius:20px;overflow:hidden;box-shadow:var(--shadow);background:var(--panel2);z-index:0}
+.pinm{background:none;border:0}
+.pinm span{display:grid;place-items:center;width:34px;height:34px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#fff;border:2px solid var(--accent-strong);box-shadow:0 3px 8px rgba(0,0,0,.25)}
+.pinm i{transform:rotate(45deg);font-style:normal;font-size:17px;line-height:1}
+.leaflet-popup-content .pill{margin-top:6px}
+.stp.fast{background:linear-gradient(135deg,color-mix(in srgb,var(--p-lemon) 70%,var(--panel2)),var(--panel2))}
+:root[data-theme="dark"] .stp.fast{background:var(--panel2)}
+.bm{cursor:grab;margin:4px 0}
+@media (max-width:720px){.stp.fast{display:none}}
 </style>
 </head>
 <body>
