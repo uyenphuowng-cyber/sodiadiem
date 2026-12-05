@@ -1509,9 +1509,12 @@ function gErr(j, status) {
   else if (/REFERRER|referer/i.test(msg + reason)) tip = "Khóa đang chặn trang này: ở Credentials → khóa → Website restrictions, thêm https://uyenphuowng-cyber.github.io/* rồi Save, đợi 5 phút.";
   else if (/API_KEY_SERVICE_BLOCKED|API_KEY_INVALID|not valid/i.test(msg + reason + st)) tip = "Khóa không dùng được Places API (New): mở khóa → API restrictions → chọn Places API (New) (hoặc Don’t restrict key) → Save; hoặc khóa dán sai.";
   else if (/BILLING|billing/i.test(msg + reason)) tip = "Dự án cần gắn tài khoản thanh toán (vẫn miễn phí trong hạn mức): Google Cloud → Billing.";
-  else if (/permission|PERMISSION_DENIED|403/i.test(msg + st + status)) tip = "Google từ chối khóa. Thường do (1) chưa bật Places API (New) trong dự án của khóa này, (2) khóa là khóa Gemini/AI Studio (bắt đầu AQ.), hoặc (3) khóa đang giới hạn sang API khác. Dùng nút “Kiểm tra khóa” trong Cài đặt → Nâng cao.";
+  else if (/permission|PERMISSION_DENIED|403/i.test(msg + st + status)) tip = "Khóa đúng loại (AIza) nhưng dự án chưa được phép dùng Places API (New). Kiểm tra lần lượt: (1) Google Cloud → Billing → dự án của khóa đã “Link a billing account” chưa (đây là lý do phổ biến nhất — Places API (New) bắt buộc có thanh toán, vẫn miễn phí trong hạn mức); (2) ở APIs & Services → Enabled APIs có “Places API (New)” trong ĐÚNG dự án đang chọn ở góc trên (cùng dự án chứa khóa); (3) khóa vừa tạo/vừa sửa cần đợi khoảng 5 phút.";
   else if (/quota|RESOURCE_EXHAUSTED|429/i.test(msg + st + status)) tip = "Hết hạn mức hôm nay/tháng này — thử lại sau.";
-  const err = new Error(msg + (tip ? " — " + tip : "")); err.tip = tip; err.fatal = !!tip && !/quota/i.test(tip); return err;
+  const info = (e.details || []).find(d => d.reason || d.metadata) || {};
+  const md = info.metadata || {};
+  const code = [st, reason, md.service, md.consumer].filter(Boolean).join(" · ");   // mã chi tiết của Google để chẩn đoán
+  const err = new Error(msg + (tip ? " — " + tip : "") + (code ? ` [${code}]` : "")); err.tip = tip; err.code = code; err.fatal = !!tip && !/quota/i.test(tip); return err;
 }
 const G_BASE = "id,displayName,formattedAddress,location,addressComponents,primaryType,types";
 const G_FULL = G_BASE + ",rating,userRatingCount,priceLevel,priceRange,googleMapsUri";
