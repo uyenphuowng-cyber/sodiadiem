@@ -177,12 +177,16 @@ function parseMenu(text) {
 }
 function menuStats(p) {
   const v = (p.menu || []).map(i => +i.price).filter(x => x > 0);
-  if (!v.length) return { n: 0, tier: 0 };
+  if (!v.length) {
+    const g = p.gprice; // ước tính từ Google (nghìn đồng / người)
+    if (g && g.max > 0) { const avg = (g.min + g.max) / 2; return { n: 0, est: true, avg, min: g.min, max: g.max, tier: tierOf(avg) }; }
+    return { n: 0, tier: 0 };
+  }
   const avg = v.reduce((a, b) => a + b, 0) / v.length;
   return { n: v.length, avg, min: Math.min(...v), max: Math.max(...v), tier: tierOf(avg) };
 }
 const ptier = p => menuStats(p).tier;
-const rangeText = s => !s.n ? "" : s.min === s.max ? fmtK(s.min) : fmtK(s.min) + "–" + fmtK(s.max);
+const rangeText = s => (!s.n && !s.est) ? "" : (s.est ? "~" : "") + (s.min === s.max ? fmtK(s.min) : fmtK(s.min) + "–" + fmtK(s.max));
 function priceInput(v) {
   v = String(v || "").trim();
   if (!v) return 0;
@@ -518,7 +522,7 @@ function rowHtml(p, level) {
     ${st.sel ? `<input type="checkbox" class="chk" data-chk="${p.id}" ${sel ? "checked" : ""} aria-label="Chọn ${esc(p.name)}">` : ""}
     ${coverPic(p) ? `<span class="thumb" title="${esc(ci.name)}"><img data-pic="${coverPic(p).id}" alt=""><i>${ci.icon}</i></span>` : `<span class="cat-ic" title="${esc(ci.name)}">${ci.icon}</span>`}
     <button class="main" data-open="${p.id}"><b>${esc(p.name)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}${menuTxt ? `<small class="menu-l">${esc(menuTxt)}${s.n > 3 ? ` · +${s.n - 3} món` : ""}</small>` : p.note ? `<small class="note">${esc(p.note.split("\n")[0])}</small>` : ""}${p.lists && p.lists.length ? `<span class="lists">${p.lists.map(l => `<span>${esc(l)}</span>`).join("")}</span>` : ""}</button>
-    <span class="price"><span class="tag" style="--tc:${tierVar(s.tier)}" title="${esc(T[s.tier].name)}">${T[s.tier].sym}</span>${s.n ? `<small>${esc(rangeText(s))}</small>` : ""}${travelChip(p)}</span>
+    <span class="price"><span class="tag" style="--tc:${tierVar(s.tier)}" title="${esc(T[s.tier].name)}">${T[s.tier].sym}</span>${s.n || s.est ? `<small>${esc(rangeText(s))}</small>` : ""}${travelChip(p)}</span>
     <a class="ic" href="${esc(mapLink(p))}" target="_blank" rel="noopener" title="Mở trong Google Maps" aria-label="Mở ${esc(p.name)} trong Google Maps">${I.pin}</a>
   </div>`;
 }
@@ -620,7 +624,8 @@ function renderView() {
       ${noCat ? `<button class="stat" data-act="nocat"><b>${noCat}</b><small>chưa phân loại ›</small></button>` : ""}
       ${noMenu ? `<button class="stat" data-act="nomenu"><b>${noMenu}</b><small>chưa có thực đơn ›</small></button>` : ""}</div>`;
     const nofill = db.places.filter(p => !p.region && !notPlace(p)).length;
-    if (nofill && !st.l) h += `<div class="demo-note"><span><b>${nofill} địa điểm chưa có vùng / quận / phường</b> (danh sách Google thường không kèm địa chỉ).</span><button class="pill primary" data-act="fill">${I.wand}Tìm địa chỉ tự động</button></div>`;
+    const enrichable = cfg("placesApiKey") ? db.places.filter(p => !notPlace(p) && !p.genr).length : 0;
+    if ((nofill || enrichable) && !st.l) h += `<div class="demo-note"><span>${enrichable ? `<b>${enrichable} quán chưa bổ sung từ Google</b> (địa chỉ, loại, mức giá, sao) — làm tự động, không cần nhập tay.` : `<b>${nofill} địa điểm chưa có vùng / quận / phường</b> (danh sách Google thường không kèm địa chỉ).`}</span><button class="pill primary" data-act="fill">${I.wand}${enrichable ? "Tự động bổ sung" : "Tìm địa chỉ tự động"}</button></div>`;
     const junk = db.places.filter(notPlace).length;
     if (junk) h += `<div class="demo-note"><span><b>${junk} mục không phải địa điểm</b> (ảnh, bài viết, trang web bạn lưu từ Google) bị nhập lẫn vào.</span><button class="pill danger" data-act="deljunk">${I.trash}Xóa ${junk} mục này</button></div>`;
     if (db.places.some(p => p.src === "demo")) h += `<div class="demo-note"><span>Đang có <b>dữ liệu mẫu</b> để xem thử. Nhập dữ liệu thật từ Google Maps rồi xóa mẫu đi.</span><button class="pill" data-act="cleardemo">${I.trash}Xóa dữ liệu mẫu</button></div>`;
@@ -765,6 +770,7 @@ function menuRowsHtml(menu, photos = []) {
 }
 function menuSumHtml(p) {
   const s = menuStats(p), T = tiers();
+  if (s.est) return `<span class="tag" style="--tc:${tierVar(s.tier)}">${T[s.tier].sym}</span> ~${fmtK(s.min)}–${fmtK(s.max)}/người (theo Google)`;
   return s.n ? `<span class="tag" style="--tc:${tierVar(s.tier)}">${T[s.tier].sym}</span> trung bình ${fmtK(s.avg)} · ${s.n} món` : `<span class="tag" style="--tc:var(--t0)">—</span> chưa có thực đơn`;
 }
 function openPlace(id) {
@@ -860,6 +866,12 @@ sheetBody.addEventListener("click", async e => {
   }
   if (act === "gload") { loadGoogle(p, $("#gBox", sheetBody)); return; }
   if (act === "origin") { openOrigin(); return; }
+  if (act === "gmenu") {
+    const g = gCache.get(p.id); const texts = g ? (g.reviews || []).map(r => (r.text && r.text.text) || "").join("\n") : "";
+    const seen = new Set(), items = parseMenu(texts).filter(i => { const k = fold(i.name); if (seen.has(k)) return false; seen.add(k); return true; });
+    if (!items.length) return toast("Không thấy món + giá trong đánh giá");
+    readMenuRows(p); p.menu.push(...items); save(); refreshMenu(p); a.remove(); toast(`Đã thêm ${items.length} món — kiểm tra lại giá nhé`); return;
+  }
   if (act === "gkey") { openGKey(); return; }
   if (act === "itemPic") {
     readMenuRows(p); const it = p.menu[+a.closest(".mi").dataset.i]; if (!it) return;
@@ -1005,7 +1017,7 @@ function openSettings() {
       <div class="g3"><input type="number" min="1" name="t0" value="${a}" aria-label="Mốc 1"><input type="number" min="1" name="t1" value="${b}" aria-label="Mốc 2"><input type="number" min="1" name="t2" value="${c}" aria-label="Mốc 3"></div></div>
     <p class="hint" id="thPrev"></p>
     <div class="btns"><button class="pill" data-s="remenu">${I.menu}Lấy thực đơn từ ghi chú (mục chưa có thực đơn)</button><button class="pill" data-s="recat">${I.tag}Tự phân loại (mục chưa phân loại)</button><button class="pill" data-s="reparse">${I.wand}Tách lại vùng từ địa chỉ (mục chưa phân vùng)</button></div>
-    <div class="btns"><button class="pill" data-s="fill">${I.map}Tìm địa chỉ cho mục chưa có vùng</button><button class="pill" data-s="origin">${I.pin}Vị trí xuất phát & phương tiện</button></div>
+    <div class="btns"><button class="pill" data-s="fill">${I.wand}Tự động bổ sung từ Google / tìm địa chỉ</button><button class="pill" data-s="origin">${I.pin}Vị trí xuất phát & phương tiện</button></div>
     <hr style="border:0;border-top:1px solid var(--line);margin:0;width:100%">
     <div class="btns"><button class="pill primary" data-s="backup">Tải bản sao lưu (.json)</button><button class="pill" data-s="copy">Sao chép bản sao lưu</button>
       <label class="pill" style="cursor:pointer">Khôi phục từ tệp<input type="file" accept=".json" hidden id="restoreFile"></label>
@@ -1373,20 +1385,89 @@ async function afterAuth() {
 
 /* ---------- ảnh & đánh giá từ Google Maps (tùy chọn, cần Places API key) ---------- */
 const gCache = new Map();
+/* giải thích lỗi Google bằng tiếng Việt, kèm cách sửa */
+function gErr(j, status) {
+  const e = (j && j.error) || {}, msg = e.message || String(status || ""), st = e.status || "";
+  const reason = ((e.details || []).find(d => d.reason) || {}).reason || "";
+  let tip = "";
+  if (/SERVICE_DISABLED|has not been used|is disabled/i.test(msg + reason)) tip = "Chưa bật Places API (New): vào Google Cloud → APIs & Services → Library → tìm “Places API (New)” → Enable.";
+  else if (/REFERRER|referer/i.test(msg + reason)) tip = "Khóa đang chặn trang này: ở Credentials → khóa → Website restrictions, thêm https://uyenphuowng-cyber.github.io/* rồi Save, đợi 5 phút.";
+  else if (/API_KEY_SERVICE_BLOCKED|API_KEY_INVALID|not valid/i.test(msg + reason + st)) tip = "Khóa không dùng được Places API (New): mở khóa → API restrictions → chọn Places API (New) (hoặc Don’t restrict key) → Save; hoặc khóa dán sai.";
+  else if (/BILLING|billing/i.test(msg + reason)) tip = "Dự án cần gắn tài khoản thanh toán (vẫn miễn phí trong hạn mức): Google Cloud → Billing.";
+  else if (/permission|PERMISSION_DENIED|403/i.test(msg + st + status)) tip = "Google từ chối khóa. Thường do (1) chưa bật Places API (New) trong dự án của khóa này, (2) khóa là khóa Gemini/AI Studio (bắt đầu AQ.), hoặc (3) khóa đang giới hạn sang API khác. Dùng nút “Kiểm tra khóa” trong Cài đặt → Nâng cao.";
+  else if (/quota|RESOURCE_EXHAUSTED|429/i.test(msg + st + status)) tip = "Hết hạn mức hôm nay/tháng này — thử lại sau.";
+  const err = new Error(msg + (tip ? " — " + tip : "")); err.tip = tip; err.fatal = !!tip && !/quota/i.test(tip); return err;
+}
+const G_BASE = "id,displayName,formattedAddress,location,addressComponents,primaryType,types";
+const G_FULL = G_BASE + ",rating,userRatingCount,priceLevel,priceRange,googleMapsUri";
+const PRICE_LEVEL = { PRICE_LEVEL_FREE: [0, 0], PRICE_LEVEL_INEXPENSIVE: [10, 60], PRICE_LEVEL_MODERATE: [60, 150], PRICE_LEVEL_EXPENSIVE: [150, 400], PRICE_LEVEL_VERY_EXPENSIVE: [400, 900] };
+const TYPE_CAT = [
+  [/vietnamese_restaurant|noodle_house|pho/, "viet"], [/korean_restaurant|barbecue_restaurant|korean/, "han"], [/japanese|sushi|ramen|izakaya/, "nhat"], [/chinese|dim_sum|hot_pot/, "trung"], [/thai_restaurant/, "thai"],
+  [/seafood/, "haisan"], [/vegetarian|vegan/, "chay"], [/american|french|italian|pizza|steak|hamburger|european|mediterranean|german|spanish|burger/, "au"],
+  [/^cafe$|coffee_shop|coffee_roaster|internet_cafe|cat_cafe/, "cafe"], [/tea_house|bubble_tea|juice_shop/, "tra"], [/ice_cream|dessert|bakery|candy|confectionery|chocolate|cake/, "kem"], [/^bar$|pub|night_club|wine_bar|cocktail|bar_and_grill/, "bar"],
+  [/amusement|water_park|playground|zoo|aquarium|theme_park|ferris/, "khuvuichoi"], [/tourist_attraction|museum|historical|landmark|church|temple|place_of_worship|monument|art_gallery|cultural/, "thamquan"],
+  [/^park$|national_park|hiking|beach|garden|nature|campground|lake|mountain|natural_feature/, "thiennhien"], [/movie_theater|karaoke|bowling|video_arcade|casino|amusement_center|spa|massage|gym/, "giaitri"],
+  [/shopping_mall|store|market|supermarket|clothing|department_store|book_store/, "muasam"], [/hotel|lodging|resort|hostel|guest_house|motel|homestay/, "luutru"],
+  [/street_food|food_court|snack|meal_takeaway|meal_delivery/, "anvat"], [/restaurant|food/, "an_khac"],
+];
+function catFromTypes(g) {
+  const list = [g.primaryType, ...(g.types || [])].filter(Boolean);
+  for (const t of list) for (const [re, id] of TYPE_CAT) if (re.test(t)) return id;
+  return "";
+}
+const kOf = m => m && m.units != null ? (+m.units + (m.nanos || 0) / 1e9) / 1000 : null; // VND → nghìn đồng
+function gPriceOf(g) {
+  const pr = g.priceRange;
+  if (pr && (pr.startPrice || pr.endPrice)) {
+    const a = kOf(pr.startPrice), b = kOf(pr.endPrice);
+    if (a != null && b != null) return { min: Math.round(a), max: Math.round(b) };
+    if (a != null) return { min: Math.round(a), max: Math.round(a * 1.5) };
+    if (b != null) return { min: Math.round(b / 1.5), max: Math.round(b) };
+  }
+  const L = PRICE_LEVEL[g.priceLevel]; return L ? { min: L[0], max: L[1], lv: 1 } : null;
+}
+const sameName = (a, b) => { const A = fold(a).split(/[^a-z0-9]+/).filter(x => x.length > 1), B = new Set(fold(b).split(/[^a-z0-9]+/).filter(x => x.length > 1)); if (!A.length || !B.size) return true; const k = A.filter(x => B.has(x)).length; return k / Math.min(A.length, B.size) >= .5; };
+/* ghi dữ liệu từ Google vào quán; không đè dữ liệu bạn đã nhập tay */
+function applyG(p, g, opt = {}) {
+  let ch = false; const set = (k, v) => { if (v != null && v !== "" && p[k] !== v) { p[k] = v; ch = true; } };
+  set("gid", g.id);
+  const lat = g.location && g.location.latitude, lng = g.location && g.location.longitude;
+  if (!hasXY(p) && lat != null) { p.lat = lat; p.lng = lng; ch = true; }
+  if (!p.address && g.formattedAddress) { p.address = g.formattedAddress; ch = true; }
+  if (g.formattedAddress && (!p.region || opt.relocate)) {
+    const loc = parseAddress(g.formattedAddress);
+    const comp = t => ((g.addressComponents || []).find(c => (c.types || []).includes(t)) || {}).longText || "";
+    const r = { region: loc.region || normProvince(comp("administrative_area_level_1")), district: loc.district || normUnit(comp("administrative_area_level_2") || comp("locality")), area: loc.area || normUnit(comp("sublocality_level_1") || comp("administrative_area_level_3")) };
+    for (const f of FIELDS) if (r[f] && (!p[f] || opt.relocate)) { p[f] = r[f]; ch = true; }
+  }
+  const c = catFromTypes(g);
+  if (c && (!p.cat || !CAT[p.cat] || ["an_khac", "khac", "uong_khac"].includes(p.cat))) { p.cat = c; ch = true; }
+  if (g.rating != null) { set("grating", g.rating); set("gcount", g.userRatingCount); }
+  const gp = gPriceOf(g); if (gp && JSON.stringify(gp) !== JSON.stringify(p.gprice)) { p.gprice = gp; ch = true; }
+  return ch;
+}
+async function gSearch(p, mask) {
+  const key = cfg("placesApiKey");
+  const body = { textQuery: [p.name, p.address || [p.area, p.district, p.region].filter(Boolean).join(", ")].filter(Boolean).join(", "), languageCode: "vi", regionCode: "VN", pageSize: 1 };
+  if (hasXY(p)) body.locationBias = { circle: { center: { latitude: p.lat, longitude: p.lng }, radius: 800 } };
+  const r = await fetch("https://places.googleapis.com/v1/places:searchText", { method: "POST", headers: { "X-Goog-Api-Key": key, "Content-Type": "application/json", "X-Goog-FieldMask": mask.split(",").map(x => "places." + x).join(",") }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw gErr(j, r.status);
+  const g = j.places && j.places[0]; if (!g) return null;
+  const nm = g.displayName && g.displayName.text;
+  if (nm && !sameName(p.name, nm) && !(hasXY(p) && g.location && kmBetween(p, { lat: g.location.latitude, lng: g.location.longitude }) < .15)) return null; // trùng tên kém → bỏ, tránh gán nhầm quán
+  return g;
+}
 async function gPlace(p) {
   const key = cfg("placesApiKey");
   if (gCache.has(p.id)) return gCache.get(p.id);
   const H = { "X-Goog-Api-Key": key, "Content-Type": "application/json" };
   if (!p.gid) {
-    const body = { textQuery: [p.name, p.address || [p.area, p.district, p.region].filter(Boolean).join(", ")].filter(Boolean).join(", "), languageCode: "vi", pageSize: 1 };
-    if (p.lat != null) body.locationBias = { circle: { center: { latitude: p.lat, longitude: p.lng }, radius: 800 } };
-    const r = await fetch("https://places.googleapis.com/v1/places:searchText", { method: "POST", headers: { ...H, "X-Goog-FieldMask": "places.id" }, body: JSON.stringify(body) });
-    const j = await r.json(); if (!r.ok) throw new Error((j.error && j.error.message) || r.status);
-    if (!j.places || !j.places.length) return null;
-    p.gid = j.places[0].id; save();
+    const g = await gSearch(p, G_BASE); if (!g) return null;
+    p.gid = g.id; applyG(p, g); save();
   }
-  const r = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(p.gid)}?languageCode=vi`, { headers: { ...H, "X-Goog-FieldMask": "id,displayName,rating,userRatingCount,googleMapsUri,photos,reviews" } });
-  const j = await r.json(); if (!r.ok) throw new Error((j.error && j.error.message) || r.status);
+  const r = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(p.gid)}?languageCode=vi`, { headers: { ...H, "X-Goog-FieldMask": G_FULL + ",photos,reviews" } });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw gErr(j, r.status);
+  if (applyG(p, j)) save();
   gCache.set(p.id, j); return j;
 }
 const gPhotoSrc = (ph, w = 900) => `https://places.googleapis.com/v1/${ph.name}/media?maxWidthPx=${w}&key=${encodeURIComponent(cfg("placesApiKey"))}`;
@@ -1394,15 +1475,17 @@ const stars = r => "★".repeat(Math.round(r)) + "☆".repeat(5 - Math.round(r))
 function gBoxHtml(p, g) {
   if (!g) return `<p class="hint">Không tìm thấy quán này trên Google Maps — thử sửa tên/địa chỉ cho khớp.</p>`;
   const ph = (g.photos || []).slice(0, 10), rv = (g.reviews || []).slice(0, 5);
-  return `<div class="g-h">${g.rating ? `<span class="rate"><b>${String(g.rating).replace(".", ",")}</b> <span class="st">${stars(g.rating)}</span> <small>(${(g.userRatingCount || 0).toLocaleString("vi-VN")} đánh giá)</small></span>` : ""}</div>
+  const texts = (g.reviews || []).map(r => (r.text && r.text.text) || "").filter(Boolean).join("\n");
+  const seen = new Set(), sug = (!(p.menu || []).length ? parseMenu(texts) : []).filter(i => { const k = fold(i.name); if (seen.has(k)) return false; seen.add(k); return true; });
+  return `${sug.length ? `<button class="pill" data-act="gmenu">${I.menu}Gợi ý ${sug.length} món & giá từ đánh giá — thêm vào thực đơn</button>` : ""}<div class="g-h">${g.rating ? `<span class="rate"><b>${String(g.rating).replace(".", ",")}</b> <span class="st">${stars(g.rating)}</span> <small>(${(g.userRatingCount || 0).toLocaleString("vi-VN")} đánh giá)</small></span>` : ""}</div>
     ${ph.length ? `<div class="pics g">${ph.map((x, i) => `<button class="pic" data-gpic="${i}"><img loading="lazy" src="${esc(gPhotoSrc(x, 400))}" alt="Ảnh của ${esc(g.displayName ? g.displayName.text : p.name)}"></button>`).join("")}</div>` : ""}
     ${rv.length ? `<div class="reviews">${rv.map(r => `<div class="rv"><div class="rv-h"><b>${esc(r.authorAttribution ? r.authorAttribution.displayName : "")}</b><span class="st">${stars(r.rating || 0)}</span><small>${esc(r.relativePublishTimeDescription || "")}</small></div><p>${esc((r.text && r.text.text) || (r.originalText && r.originalText.text) || "")}</p></div>`).join("")}</div>` : ""}
-    <p class="hint gattr">Ảnh & đánh giá từ Google Maps · <a href="${esc(g.googleMapsUri || mapLink(p))}" target="_blank" rel="noopener">xem tất cả trên Google Maps ›</a></p>`;
+    ${p.gprice ? `<p class="hint">Mức giá theo Google: ~${fmtK(p.gprice.min)}–${fmtK(p.gprice.max)}/người${p.gprice.lv ? " (ước lượng theo mức $)" : ""}. Thêm thực đơn để tính chính xác hơn.</p>` : ""}<p class="hint gattr">Ảnh & đánh giá từ Google Maps · <a href="${esc(g.googleMapsUri || mapLink(p))}" target="_blank" rel="noopener">xem tất cả trên Google Maps ›</a></p>`;
 }
 async function loadGoogle(p, box) {
   box.innerHTML = `<p class="hint"><span class="spin"></span> Đang lấy ảnh & đánh giá từ Google Maps…</p>`;
   try { const g = await gPlace(p); if (sheetId === p.id) { box.innerHTML = gBoxHtml(p, g); box.dataset.loaded = "1"; } }
-  catch (e) { box.innerHTML = `<p class="hint">Không lấy được từ Google: ${esc(e.message)}</p><button class="pill" data-act="gload">Thử lại</button>`; }
+  catch (e) { box.innerHTML = `<p class="hint">Không lấy được từ Google: ${esc(e.message)}</p><div class="btns"><button class="pill" data-act="gload">Thử lại</button><button class="pill" data-act="gkey">Kiểm tra / đổi khóa</button></div>`; }
 }
 
 /* ---------- xem ảnh toàn màn hình: vuốt trái/phải để chuyển, vuốt xuống để đóng ---------- */
@@ -1710,42 +1793,33 @@ function openSharedImport(box) {
 }
 
 /* ---------- tìm địa chỉ hàng loạt cho mục chưa có vùng ---------- */
-async function gGeocode(p) {
-  const key = cfg("placesApiKey");
-  const body = { textQuery: [p.name, p.address].filter(Boolean).join(", "), languageCode: "vi", regionCode: "VN", pageSize: 1 };
-  if (hasXY(p)) body.locationBias = { circle: { center: { latitude: p.lat, longitude: p.lng }, radius: 1000 } };
-  const r = await fetch("https://places.googleapis.com/v1/places:searchText", { method: "POST", headers: { "X-Goog-Api-Key": key, "Content-Type": "application/json", "X-Goog-FieldMask": "places.id,places.formattedAddress,places.location,places.addressComponents" }, body: JSON.stringify(body) });
-  const j = await r.json(); if (!r.ok) throw new Error((j.error && j.error.message) || r.status);
-  const g = j.places && j.places[0]; if (!g) return null;
-  const loc = parseAddress(g.formattedAddress || "");
-  const comp = t => ((g.addressComponents || []).find(c => (c.types || []).includes(t)) || {}).longText || "";
-  return {
-    gid: g.id, address: g.formattedAddress || "", lat: g.location ? g.location.latitude : null, lng: g.location ? g.location.longitude : null,
-    region: loc.region || normProvince(comp("administrative_area_level_1")),
-    district: loc.district || normUnit(comp("administrative_area_level_2") || comp("locality")),
-    area: loc.area || normUnit(comp("sublocality_level_1") || comp("administrative_area_level_3")),
-  };
+async function enrichOne(p, full) {
+  const g = await gSearch(p, full ? G_FULL : G_BASE);
+  if (!g) return false;
+  applyG(p, g); p.genr = full ? 2 : 1; return true;
 }
-async function fillAddresses(todo, onStep, stop) {
+async function fillAddresses(todo, onStep, stop, full = false) {
   const useG = !!cfg("placesApiKey"); let ok = 0;
   for (let i = 0; i < todo.length && !stop(); i++) {
     const p = todo[i]; onStep(i, p);
     try {
-      const r = useG ? await gGeocode(p) : await lookup(p);
-      if (r && (r.region || r.address)) {
-        if (r.gid) p.gid = r.gid;
-        if (!hasXY(p) && r.lat != null) { p.lat = r.lat; p.lng = r.lng; }
-        if (!p.address && r.address) p.address = r.address;
-        for (const f of FIELDS) if (r[f]) p[f] = r[f];
-        ok++; if (ok % 10 === 0) save();
+      if (useG) { if (await enrichOne(p, full)) ok++; else p.genr = full ? 2 : 1; }
+      else {
+        const r = await lookup(p);
+        if (r && (r.region || r.address)) {
+          if (!hasXY(p) && r.lat != null) { p.lat = r.lat; p.lng = r.lng; }
+          if (!p.address && r.address) p.address = r.address;
+          for (const f of FIELDS) if (r[f]) p[f] = r[f];
+          ok++;
+        }
       }
-    } catch (err) { if (useG && /API key|PERMISSION|403|billing/i.test(err.message)) throw err; }
-    await new Promise(r => setTimeout(r, useG ? 120 : 1100));
+      if (i % 10 === 9) save();
+    } catch (err) { if (err.fatal) { save(); throw err; } }
+    await new Promise(r => setTimeout(r, useG ? 80 : 1100));
   }
   save();
   return ok;
 }
-
 function openGKey() {
   openModal(`${dlgHead("Ảnh & đánh giá Google tự hiện")}
     <p>Google chỉ cho lấy ảnh & đánh giá qua <b>Places API</b> bằng khóa riêng của bạn (miễn phí trong hạn mức hằng tháng; ảnh & đánh giá được tải trực tiếp mỗi lần xem, không lưu lại).</p>
@@ -1754,10 +1828,22 @@ function openGKey() {
       <li>Bấm vào khóa vừa tạo → <b>Application restrictions: Websites</b> → thêm <code>https://uyenphuowng-cyber.github.io/*</code>; <b>API restrictions</b> → chọn <b>Places API (New)</b> → Save.</li>
       <li>Dán khóa (bắt đầu bằng <code>AIza</code>) vào ô dưới.</li></ol>
     <label class="fld">Khóa Places API<input name="gk" value="${esc(cfg("placesApiKey"))}" placeholder="AIza…" autocomplete="off"></label>
-    <div class="btns"><button class="pill primary" data-k="save">${I.check}Lưu</button></div>
-    <p class="hint">Khóa Gemini trong Google AI Studio không dùng được cho việc này.</p>`, "Khóa Google");
-  modalBody.addEventListener("click", e => {
-    if (!e.target.closest("[data-k]")) return;
+    <div class="btns"><button class="pill primary" data-k="save">${I.check}Lưu</button><button class="pill" data-k="test">Kiểm tra khóa</button></div>
+    <p class="hint" id="gkRes">Khóa Gemini trong Google AI Studio (bắt đầu AQ.) không dùng được cho việc này.</p>`, "Khóa Google");
+  modalBody.addEventListener("click", async e => {
+    const kb = e.target.closest("[data-k]"); if (!kb) return;
+    if (kb.dataset.k === "test") {
+      const v = $("[name=gk]", modalBody).value.trim(), res = $("#gkRes", modalBody);
+      if (!v) return toast("Dán khóa vào ô trước");
+      res.innerHTML = `<span class="spin"></span> Đang thử với Google…`;
+      try {
+        const r = await fetch("https://places.googleapis.com/v1/places:searchText", { method: "POST", headers: { "X-Goog-Api-Key": v, "Content-Type": "application/json", "X-Goog-FieldMask": "places.id,places.displayName" }, body: JSON.stringify({ textQuery: "Nhà thờ Đức Bà Sài Gòn", pageSize: 1 }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { const er = gErr(j, r.status); res.innerHTML = `❌ ${esc(er.message)}`; }
+        else res.innerHTML = `✅ Khóa dùng được (tìm thấy: ${esc((j.places && j.places[0] && j.places[0].displayName && j.places[0].displayName.text) || "ok")}). Bấm <b>Lưu</b>.`;
+      } catch (err) { res.innerHTML = `❌ Không kết nối được tới Google (${esc(err.message)}). Có thể khóa đang chặn trang này (Website restrictions).`; }
+      return;
+    }
     const v = $("[name=gk]", modalBody).value.trim();
     if (v && /^AQ\./.test(v)) return toast("Đây là khóa Gemini (AI Studio), không dùng được cho Google Maps — tạo khóa mới trong Google Cloud → Credentials");
     if (v && !/^AIza[\w-]{30,}$/.test(v)) return toast("Khóa Places phải bắt đầu bằng AIza…");
@@ -1766,23 +1852,29 @@ function openGKey() {
   });
 }
 function openFill() {
-  const todo = db.places.filter(p => !p.region && !notPlace(p));
   const useG = !!cfg("placesApiKey");
-  openModal(`${dlgHead("Tìm địa chỉ tự động")}
-    <p>${todo.length} địa điểm chưa có vùng / quận / phường.</p>
-    ${useG ? `<p class="hint">Dùng <b>Google Places</b> (khóa trong Cài đặt → Nâng cao): tìm theo tên quán, lấy địa chỉ + tọa độ. Nhanh, chính xác; ${todo.length} lượt nằm trong hạn mức miễn phí hằng tháng của Google.</p>`
-      : `<p class="hint">Chưa có khóa Google Places nên dùng <b>OpenStreetMap</b> (miễn phí, 1 mục/giây, ~${Math.ceil(todo.length / 60)} phút). Quán nhỏ thường <b>không tìm được theo tên</b> — mục có tọa độ thì chắc chắn tìm được. Muốn chính xác: thêm khóa Places API (xem README).</p>`}
+  const real = db.places.filter(p => !notPlace(p));
+  const need = lv => real.filter(p => (p.genr || 0) < lv || (!p.region && !(p.genr >= 1 && !useG)));
+  openModal(`${dlgHead(useG ? "Tự động bổ sung từ Google" : "Tìm địa chỉ tự động")}
+    ${useG ? `<p>App tự tìm từng quán trên Google Maps rồi điền sẵn — <b>bạn không phải nhập tay</b>:</p>
+      <label class="fld"><span><input type="radio" name="fm" value="1" checked> <b>Cơ bản</b>: địa chỉ, tọa độ, vùng/quận/phường, loại quán <small>(${need(1).length} quán cần làm)</small></span>
+        <span><input type="radio" name="fm" value="2"> <b>Đầy đủ</b>: + số sao, mức giá/người (để chia theo giá khi chưa có thực đơn) <small>(${need(2).length} quán)</small></span></label>
+      <p class="hint">Google không công bố thực đơn từng món, nên mức giá lấy từ khoảng giá Google công bố (nếu quán có). Chế độ Cơ bản dùng nhóm tính phí thấp hơn; cả hai đều có hạn mức miễn phí hằng tháng (Cơ bản nhiều hơn Đầy đủ nhiều) — nhiều quán thì làm dần qua các tháng hoặc đặt ngân sách trong Google Cloud → Billing. Có thể dừng bất cứ lúc nào, lần sau làm tiếp.</p>`
+      : `<p>${need(1).length} địa điểm chưa có vùng / quận / phường.</p><p class="hint">Chưa có khóa Google Places nên dùng <b>OpenStreetMap</b> (miễn phí, 1 mục/giây). Quán nhỏ thường không tìm được theo tên. Muốn tự động đầy đủ (địa chỉ, loại, giá, ảnh): <button class="linkbtn" data-f="key">thêm khóa Google</button>.</p>`}
     <div class="progress" id="fProg" hidden><i></i></div><p class="hint" id="fHint"></p>
-    <div class="btns"><button class="pill primary" data-f="go" ${todo.length ? "" : "disabled"}>${I.wand}Bắt đầu</button></div>
-    <p class="hint">Có thể đóng hộp này để dừng; lần sau bấm lại sẽ làm tiếp các mục còn thiếu.</p>`, "Tìm địa chỉ");
+    <div class="btns"><button class="pill primary" data-f="go">${I.wand}Bắt đầu</button></div>`, "Tự động bổ sung");
   let stop = false; modalClose = () => { stop = true; render(); };
   modalBody.addEventListener("click", async e => {
     const b = e.target.closest("[data-f]"); if (!b) return;
+    if (b.dataset.f === "key") { stop = true; return openGKey(); }
+    const full = useG && $("[name=fm]:checked", modalBody).value === "2";
+    const todo = need(full ? 2 : 1).sort((x, y) => !!x.region - !!y.region);
+    if (!todo.length) { $("#fHint", modalBody).textContent = "Không còn quán nào cần làm."; return; }
     b.disabled = true; const bar = $("#fProg", modalBody), hint = $("#fHint", modalBody); bar.hidden = false;
     try {
-      const ok = await fillAddresses(todo, (i, p) => { hint.textContent = `Đang tìm ${i + 1}/${todo.length}: ${p.name}`; bar.firstChild.style.width = (i / todo.length) * 100 + "%"; }, () => stop);
-      bar.firstChild.style.width = "100%"; hint.textContent = `Xong: tìm được ${ok}/${todo.length} mục.${ok < todo.length ? " Mục còn lại: mở ô Chưa phân vùng → Chọn nhiều → Gán vùng." : ""}`;
-    } catch (err) { hint.textContent = "Dừng vì lỗi Google: " + err.message; }
+      const ok = await fillAddresses(todo, (i, p) => { hint.textContent = `Đang làm ${i + 1}/${todo.length}: ${p.name}`; bar.firstChild.style.width = (i / todo.length) * 100 + "%"; }, () => stop, full);
+      bar.firstChild.style.width = "100%"; hint.textContent = `Xong: bổ sung được ${ok}/${todo.length} quán.${ok < todo.length ? " Quán còn lại Google không tìm thấy: gán vùng bằng Chọn nhiều → Gán vùng." : ""}`;
+    } catch (err) { hint.textContent = "Dừng vì lỗi Google: " + err.message; b.disabled = false; }
   });
 }
 
