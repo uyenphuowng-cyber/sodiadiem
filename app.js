@@ -92,6 +92,7 @@ function migrate(p) {
   if (p.cat === undefined) p.cat = guessCat(p);
   if (!Array.isArray(p.lists)) p.lists = [];
   if (!Array.isArray(p.photos)) p.photos = [];
+  if (p.lat == null) { const c = coordsFromText(p.name); if (c) Object.assign(p, c); }
   delete p.price;
   return p;
 }
@@ -236,6 +237,16 @@ function coordsFromUrl(u) {
   const m = u.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || u.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || u.match(/[?&](?:q|query|ll|center)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
   return m ? { lat: +m[1], lng: +m[2] } : null;
 }
+/* Google cho lưu cả ảnh, bài viết, trang web vào "Đã lưu" — chỉ giữ mục có link Google Maps */
+const isPlaceUrl = u => /(^|\/\/)(www\.)?google\.[a-z.]+\/maps|maps\.google\.|maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/kgs|[?&]cid=\d/i.test(u || "");
+const notPlace = p => !!p.url && !isPlaceUrl(p.url) && p.src !== "demo" && p.src !== "manual";
+/* tên kiểu 10°36'16.8"N 106°40'48.9"E (ghim tọa độ) → lat/lng */
+function coordsFromText(t) {
+  const m = String(t || "").match(/(\d+(?:\.\d+)?)°\s*(\d+(?:\.\d+)?)['′]\s*(\d+(?:\.\d+)?)["″]?\s*([NS])[\s,]+(\d+(?:\.\d+)?)°\s*(\d+(?:\.\d+)?)['′]\s*(\d+(?:\.\d+)?)["″]?\s*([EW])/i);
+  if (m) { const d = (a, b, c, h) => (+a + b / 60 + c / 3600) * (/[SW]/i.test(h) ? -1 : 1); return { lat: d(m[1], m[2], m[3], m[4]), lng: d(m[5], m[6], m[7], m[8]) }; }
+  const n = String(t || "").trim().match(/^(-?\d{1,2}\.\d{3,}),\s*(-?\d{1,3}\.\d{3,})$/);
+  return n ? { lat: +n[1], lng: +n[2] } : null;
+}
 function nameFromUrl(u) {
   const m = String(u || "").match(/\/maps\/place\/([^/@?]+)/);
   if (!m) return "";
@@ -317,7 +328,8 @@ function ingestCSV(text, fname, out) {
     const g = i => (i >= 0 ? (r[i] || "").trim() : "");
     const url = g(ci.url), title = g(ci.title);
     if (!url && !title) continue;
-    const c = coordsFromUrl(url) || {};
+    if (url && !isPlaceUrl(url)) { out.skip = (out.skip || 0) + 1; continue; }
+    const c = coordsFromUrl(url) || coordsFromText(title) || {};
     upsert({ name: title || nameFromUrl(url), url, note: g(ci.note), comment: g(ci.comment), address: g(ci.addr), lat: c.lat ?? null, lng: c.lng ?? null }, list, out);
   }
 }
@@ -583,6 +595,8 @@ function renderView() {
       ${unsorted ? `<button class="stat" data-child="~"><b>${unsorted}</b><small>chưa phân vùng ›</small></button>` : ""}
       ${noCat ? `<button class="stat" data-act="nocat"><b>${noCat}</b><small>chưa phân loại ›</small></button>` : ""}
       ${noMenu ? `<button class="stat" data-act="nomenu"><b>${noMenu}</b><small>chưa có thực đơn ›</small></button>` : ""}</div>`;
+    const junk = db.places.filter(notPlace).length;
+    if (junk) h += `<div class="demo-note"><span><b>${junk} mục không phải địa điểm</b> (ảnh, bài viết, trang web bạn lưu từ Google) bị nhập lẫn vào.</span><button class="pill danger" data-act="deljunk">${I.trash}Xóa ${junk} mục này</button></div>`;
     if (db.places.some(p => p.src === "demo")) h += `<div class="demo-note"><span>Đang có <b>dữ liệu mẫu</b> để xem thử. Nhập dữ liệu thật từ Google Maps rồi xóa mẫu đi.</span><button class="pill" data-act="cleardemo">${I.trash}Xóa dữ liệu mẫu</button></div>`;
     h += tabsHtml(scopeAll);
     h += `<div class="grid">${childCards(scope, 0)}<button class="nbc add" data-act="import">${I.plus}<span>Thêm / nhập địa điểm</span></button></div>`;
@@ -869,7 +883,7 @@ function openImport(tab = "takeout", preset = {}) {
     res.hidden = false; res.innerHTML = `<span style="display:flex;gap:8px;align-items:center"><span class="spin"></span>Đang đọc ${files.length} tệp…</span>`;
     const o = await importFiles([...files]);
     const unsorted = db.places.filter(p => !p.region).length, noMenu = db.places.filter(p => !ptier(p)).length;
-    res.innerHTML = `<b>Xong!</b> Thêm mới <b>${o.add}</b>, cập nhật <b>${o.upd}</b> địa điểm từ ${o.files} danh sách.${unsorted ? `<br>${unsorted} địa điểm chưa có vùng — <a href="${hashFor([""], { p: null, c: "" })}" data-close>mở ô Chưa phân vùng</a>.` : ""}${noMenu ? `<br>${noMenu} địa điểm chưa có thực đơn — <a href="${hashFor([], { p: 0, c: "" })}" data-close>xem danh sách</a>.` : ""}${o.err.length ? `<br><small style="color:var(--t4)">${o.err.map(esc).join("<br>")}</small>` : ""}`;
+    res.innerHTML = `<b>Xong!</b> Thêm mới <b>${o.add}</b>, cập nhật <b>${o.upd}</b> địa điểm từ ${o.files} danh sách.${o.skip ? `<br>Bỏ qua ${o.skip} mục không phải địa điểm (ảnh, bài viết, trang web lưu từ Google).` : ""}${unsorted ? `<br>${unsorted} địa điểm chưa có vùng — <a href="${hashFor([""], { p: null, c: "" })}" data-close>mở ô Chưa phân vùng</a>.` : ""}${noMenu ? `<br>${noMenu} địa điểm chưa có thực đơn — <a href="${hashFor([], { p: 0, c: "" })}" data-close>xem danh sách</a>.` : ""}${o.err.length ? `<br><small style="color:var(--t4)">${o.err.map(esc).join("<br>")}</small>` : ""}`;
   };
   file.addEventListener("change", () => run(file.files));
   ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
@@ -1469,6 +1483,7 @@ document.addEventListener("click", e => {
   else if (act === "manual") openImport("manual");
   else if (act === "addhere") { const pre = {}; FIELDS.forEach((f, i) => pre[f] = st.path[i] || ""); openImport("manual", pre); }
   else if (act === "demo") loadDemo();
+  else if (act === "deljunk") { const n = db.places.filter(notPlace).length; askConfirm(`Xóa ${n} mục không phải địa điểm (ảnh, bài viết, trang web)? Các địa điểm thật vẫn giữ nguyên.`, "Xóa").then(ok => { if (ok) { db.places = db.places.filter(p => !notPlace(p)); save(); go([]); toast(`Đã xóa ${n} mục`); } }); }
   else if (act === "cleardemo") { db.places = db.places.filter(p => p.src !== "demo"); save(); go([]); toast("Đã xóa dữ liệu mẫu"); }
   else if (act === "up") up();
   else if (act === "select") { st.sel = st.sel ? null : new Set(); render(); }
