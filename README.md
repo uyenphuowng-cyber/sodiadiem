@@ -61,3 +61,11 @@ Thao tác một tay:
 ## Nhập dữ liệu từ Google Maps
 
 <https://takeout.google.com> → chỉ chọn **Saved / Maps (your places)** → tải tệp `.zip` → bấm **＋ → Nhập từ Google Takeout** và chọn tệp. Trang tự tách vùng / quận / khu, đoán loại quán từ tên, lấy món kèm giá từ ghi chú.
+
+## Xếp theo tỉnh › quận (bản đồ hành chính)
+
+- Quán có tọa độ (gần như mọi quán nhập từ danh sách Google) được đặt vào **đúng tỉnh và quận/huyện theo ranh giới**, không phụ thuộc cách Google viết địa chỉ.
+- Quán chỉ có địa chỉ chữ: app nhận cả `Hanoi`, `Saigon`, `Q.1`, `District 3`, `Ward 6`, `Thu Duc City`…
+- Tỉnh xếp theo bản đồ: Miền Bắc → Miền Trung → Tây Nguyên → Miền Nam, rồi Nước ngoài. Trong tỉnh: Quận 1, 3, 7… → quận tên chữ → TP./TX. → huyện.
+- Dùng 63 tỉnh / 696 quận-huyện **trước sáp nhập 7/2025** (`vn-admin.json`, dữ liệu dvhcvn), để quận cũ không lẫn với phường mới.
+- Quán bạn tự gán vị trí bằng tay thì giữ nguyên. Cài đặt → “Xếp lại tỉnh › quận theo bản đồ hành chính” để xếp lại toàn bộ.

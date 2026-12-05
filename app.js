@@ -111,6 +111,7 @@ let snap = new Map(), snapTh = "", snapLm = "";
 const keyOf = p => { const { updatedAt, ...r } = p; return JSON.stringify(r); };
 function takeSnap() { snap = new Map(db.places.map(p => [p.id, keyOf(p)])); snapTh = JSON.stringify(db.th); snapLm = JSON.stringify(db.lm || {}); }
 function save(fromSync = false) {
+  reclassAll();
   if (!fromSync) {
     const now = Date.now(), seen = new Set(); let ch = false;
     db.del = db.del || {};
@@ -202,6 +203,7 @@ const STREET = /^\d|^(số|lô|tầng|toà|tòa|hẻm|ngõ|ngách|kiệt|đườ
 function normProvince(s) {
   s = String(s || "").replace(/\s*\d{4,6}(-\d+)?\s*$/, "").trim();
   if (!s) return "";
+  if (VN) { const pi = provinceIn([s]); if (pi) return pi.p.n; }
   if (/h[oồ]\s*ch[ií]\s*minh|hcm|s[aà]i\s*g[oò]n/i.test(s)) return "TP. Hồ Chí Minh";
   if (/^(tp\.?\s*|thành phố\s*)?h[aà]\s*n[oộ]i$|^hanoi$/i.test(s)) return "Hà Nội";
   if (/đà nẵng|^da nang/i.test(s)) return "Đà Nẵng";
@@ -238,6 +240,112 @@ function parseAddress(addr, cc) {
   if (WARD.test(a) || !STREET.test(a)) r.area = normUnit(a);
   return r;
 }
+/* ---------- bản đồ hành chính Việt Nam: 63 tỉnh / 696 quận-huyện (ranh giới cũ, trước sáp nhập 7/2025)
+   Quán có tọa độ → xếp đúng tỉnh + quận theo ranh giới; quán chỉ có địa chỉ → so tên (nhận cả Hanoi, Q.1, District 3, Saigon…). ---------- */
+const ADMIN_V = 1;
+let VN = null, VN_P = new Map(), VN_D = new Map();
+const TYPE_W = /^(?:(?:thanh pho|tinh|province|city|quan|huyen|thi xa|district|dist|town|phuong|xa|thi tran|ward|commune|tp|tx|tt|q|p)\s+|(?:tp|tx|tt|q|p|dist)\.\s*)/;
+const core = s => { let t = fold(s).replace(/\./g, ". ").replace(/[-–]/g, " ").replace(/\s+/g, " ").trim(), k;
+  do { k = t; t = t.replace(TYPE_W, "").replace(/\s+(city|province|district|ward|commune|town)$/, "").trim(); } while (t !== k);
+  return t.replace(/^[qp](\d+)$/, "$1").replace(/^0+(\d)/, "$1"); };
+const D_TYPE = /^(quan|q\.?\s*\d|q\d|huyen|thi xa|tx\.?|thanh pho|tp\.?|district|dist\.?)/;
+const W_TYPE = /^(phuong|p\.?\s*\d|p\d|xa|thi tran|tt\.?|ward|commune)/;
+const P_ALIAS = { "79": ["hcm", "tphcm", "tp hcm", "ho chi minh", "saigon", "sai gon", "hochiminh", "ho chi minh city"], "01": ["hanoi", "ha noi", "hn"], "48": ["da nang", "danang"],
+  "31": ["haiphong"], "92": ["cantho"], "46": ["thua thien hue", "thua thien - hue", "hue"], "77": ["ba ria vung tau", "brvt", "ba ria - vung tau", "vung tau"], "66": ["daklak", "dak lak", "daclac"], "67": ["dak nong", "daknong"] };
+function decodeRing(a) { const r = []; let x = 0, y = 0; for (let i = 0; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; r.push([x / 1e4, y / 1e4]); } return r; }
+function setAdmin(raw) {
+  VN = raw.map((p, i) => ({ c: p[0], n: p[1], o: i, bb: p[3], ds: p[4].map((d, j) => ({ c: d[0], n: d[1], o: j, bb: d[2], rings: d[3].map(decodeRing), ws: d[4], wc: d[4].map(core), k: core(d[1]) })), keys: [core(p[1]), core(p[2]), ...(P_ALIAS[p[0]] || [])] }));
+  VN_P = new Map(VN.map(p => [p.n, p])); VN_D = new Map();
+  for (const p of VN) for (const d of p.ds) { d.p = p; VN_D.set(p.n + "|" + d.n, d); }
+}
+async function loadAdmin() {
+  if (VN) return true;
+  try { const r = await fetch("vn-admin.json"); if (!r.ok) throw 0; setAdmin(await r.json()); return true; } catch (e) { return false; }
+}
+function inRing(x, y, r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
+const inBB = (x, y, b, m = 0) => b && x >= b[0] - m && x <= b[2] + m && y >= b[1] - m && y <= b[3] + m;
+function districtAt(lat, lng) {
+  if (!VN || lat == null) return null;
+  for (const p of VN) if (inBB(lng, lat, p.bb)) for (const d of p.ds) if (inBB(lng, lat, d.bb) && d.rings.some(r => inRing(lng, lat, r))) return d;
+  /* sát bờ biển / ranh giới (dữ liệu đã đơn giản hóa) → lấy quận gần nhất trong ~2 km */
+  let best = null, bd = 0.02;
+  for (const p of VN) if (inBB(lng, lat, p.bb, 0.02)) for (const d of p.ds) if (inBB(lng, lat, d.bb, 0.02)) for (const r of d.rings) for (const [x, y] of r) { const dd = Math.hypot(x - lng, (y - lat)); if (dd < bd) { bd = dd; best = d; } }
+  return best;
+}
+function provinceIn(parts) {
+  for (let i = parts.length - 1; i >= 0; i--) { const c = core(parts[i]); if (!c) continue; const p = VN.find(p => p.keys.includes(c) || p.keys.includes(c.replace(/\s/g, ""))); if (p) return { p, i }; }
+  return null;
+}
+function districtIn(parts, prov, upto) {
+  for (let i = upto - 1; i >= 0; i--) {
+    const raw = parts[i], c = core(raw); if (!c) continue;
+    const typed = D_TYPE.test(fold(raw).trim()) || /\b(district|city|town)$/.test(fold(raw).trim());
+    if (/^\d+$/.test(c) && !typed) continue;           // "12" đứng một mình là số nhà
+    if (W_TYPE.test(fold(raw).trim()) && !typed) continue;
+    const pool = prov ? prov.ds : VN.flatMap(p => p.ds);
+    const hit = pool.filter(d => d.k === c);
+    if (hit.length === 1 || (hit.length > 1 && prov)) return { d: hit[0], i };
+  }
+  return null;
+}
+function wardIn(parts, ds, upto) {
+  for (let i = upto - 1; i >= 0; i--) {
+    const raw = parts[i], c = core(raw); if (!c) continue;
+    if (/^\d+$/.test(c) && !W_TYPE.test(fold(raw).trim())) continue;
+    if (STREET.test(raw) && !W_TYPE.test(fold(raw).trim())) continue;
+    const hits = []; for (const d of ds) { const j = d.wc.indexOf(c); if (j >= 0) hits.push({ d, w: d.ws[j] }); }
+    if (hits.length === 1) return hits[0];
+  }
+  return null;
+}
+const COUNTRY_VI = { japan: "Nhật Bản", korea: "Hàn Quốc", "south korea": "Hàn Quốc", thailand: "Thái Lan", singapore: "Singapore", malaysia: "Malaysia", indonesia: "Indonesia", cambodia: "Campuchia", laos: "Lào", china: "Trung Quốc", taiwan: "Đài Loan", "hong kong": "Hồng Kông", "united states": "Mỹ", usa: "Mỹ", france: "Pháp", australia: "Úc", philippines: "Philippines" };
+/* Xếp một quán vào tỉnh › quận › phường. Trả về null nếu chưa đủ thông tin. */
+function classify(p) {
+  if (!VN) return null;
+  const parts = String(p.address || "").split(/\s*,\s*/).map(x => x.trim()).filter(x => x && !/^[\d\s-]{4,}$/.test(x));
+  const last = parts.length ? parts[parts.length - 1] : "";
+  const foreign = COUNTRY.test(last) && !/vi[eệ]t\s?nam|^vn$/i.test(last);
+  if (parts.length && /vi[eệ]t\s?nam|^vn$/i.test(last)) parts.pop();
+  let d = foreign ? null : districtAt(p.lat, p.lng), prov = d ? d.p : null, upto = parts.length;
+  if (!d && !foreign && !hasXY(p)) {                   // chỉ có địa chỉ chữ
+    const pi = provinceIn(parts); if (pi) { prov = pi.p; upto = pi.i; }
+    const di = districtIn(parts, prov, upto); if (di) { d = di.d; prov = d.p; upto = di.i; }
+    if (!d && prov) { const w = wardIn(parts, prov.ds, upto); if (w) return { region: prov.n, district: w.d.n, area: w.w }; }
+  }
+  if (d) {
+    const di = districtIn(parts, d.p, parts.length); const cut = di && di.d === d ? di.i : parts.length;
+    const w = wardIn(parts, [d], cut);
+    let area = w ? w.w : "";
+    if (!area) { const wp = parts.slice(0, cut).reverse().find(x => W_TYPE.test(fold(x).trim())); if (wp) area = normUnit(wp).replace(/^(phường|xã|thị trấn|p\.)\s*/i, m => /^x/i.test(m) ? "Xã " : /^th/i.test(m) ? "TT. " : "Phường "); }
+    return { region: d.p.n, district: d.n, area };
+  }
+  if (prov) return { region: prov.n, district: "", area: "" };
+  if (foreign) { const r = parseAddress(p.address); return { region: COUNTRY_VI[fold(last)] || last, district: r.region && r.region !== last ? r.region : "", area: "" }; }
+  if (hasXY(p) && !(p.lat > 8 && p.lat < 23.6 && p.lng > 102 && p.lng < 110)) return { region: "Nước ngoài", district: "", area: "" };
+  return null;
+}
+const locSig = p => [hasXY(p) ? p.lat.toFixed(5) + "," + p.lng.toFixed(5) : "", p.address || "", ADMIN_V].join("|");
+/* xếp lại các quán có tọa độ/địa chỉ đổi từ lần trước (bỏ qua quán bạn đã tự gán vị trí) */
+function reclassAll(force = false) {
+  if (!VN) return 0;
+  let n = 0;
+  for (const p of db.places) {
+    if (p.lk === "m" && !force) continue;
+    const s = locSig(p); if (!force && p.lk === s) continue;
+    const r = classify(p);
+    if (r) { for (const f of FIELDS) p[f] = r[f] || ""; n++; }
+    else if (p.region && !VN_P.has(p.region)) { for (const f of FIELDS) p[f] = ""; }  // vùng rác (tên quán, số nhà…) → về “Chưa phân vùng”
+    p.lk = s;
+  }
+  return n;
+}
+/* thứ tự theo bản đồ: tỉnh theo mã hành chính (Bắc → Nam), quận theo mã trong tỉnh */
+const MIEN = c => c <= 37 ? "Miền Bắc" : c <= 60 ? "Miền Trung" : c <= 68 ? "Tây Nguyên" : "Miền Nam";
+function regionRank(name) { const p = VN_P.get(name); return p ? p.o : 1000; }
+/* trong tỉnh: Quận 1, 3, 7… → quận tên chữ → TP. / TX. → Huyện; trong quận: Phường → Thị trấn → Xã (cùng nhóm thì theo ABC, số tăng dần) */
+const unitRank = n => /^Quận \d/.test(n) ? 0 : /^Quận /.test(n) ? 1 : /^TP\. /.test(n) ? 2 : /^TX\. /.test(n) ? 3 : /^Huyện /.test(n) ? 4 : /^Phường /.test(n) ? 0 : /^TT\. /.test(n) ? 1 : /^Xã /.test(n) ? 2 : 9;
+function districtRank(region, name) { return VN_D.has(region + "|" + name) ? unitRank(name) : 1000; }
+function wardRank(region, district, name) { return unitRank(name); }
 function coordsFromUrl(u) {
   if (!u) return null;
   const m = u.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || u.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || u.match(/[?&](?:q|query|ll|center)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
@@ -458,7 +566,7 @@ function colorFor(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(
 function initials(name) {
   const core = name.replace(/^(TP\.|Thành phố|Tỉnh|Quận|Huyện|Phường|Xã|Thị xã|Thị trấn)\s*/i, "").trim() || name;
   if (/^\d+\w?$/.test(core)) return core;
-  const w = core.split(/\s+/).filter(Boolean);
+  const w = core.split(/\s+/).filter(x => /^\p{L}/u.test(x));
   return (w.length > 1 ? w.slice(0, 3).map(x => x[0]).join("") : core.slice(0, 2)).toUpperCase();
 }
 function inScope(p, path) { return path.every((v, i) => (p[FIELDS[i]] || "") === v); }
@@ -560,15 +668,18 @@ function childCards(scope, level) {
   const map = new Map();
   for (const p of scope) { const k = p[f] || ""; if (!map.has(k)) map.set(k, []); map.get(k).push(p); }
   let keys = [...map.keys()];
-  if (level === 0) keys.sort((a, b) => (a === "") - (b === "") || map.get(b).length - map.get(a).length || cmpVi(a, b));
-  else keys.sort((a, b) => (a === "") - (b === "") || cmpVi(a, b));
+  const rk = k => level === 0 ? regionRank(k) : level === 1 ? districtRank(st.path[0], k) : wardRank(st.path[0], st.path[1], k);
+  keys.sort((a, b) => (a === "") - (b === "") || rk(a) - rk(b) || (level === 0 ? map.get(b).length - map.get(a).length : 0) || cmpVi(a, b));
+  let lastM = "";
   return keys.map(k => {
+    let hd = "";
+    if (level === 0 && VN && keys.length > 3) { const P = VN_P.get(k), m = P ? MIEN(+P.c) : k ? "Nước ngoài & nơi khác" : ""; if (m && m !== lastM) { hd = `<div class="grp-h mien">${esc(m)}</div>`; lastM = m; } }
     const items = map.get(k);
     const subs = level < 2 ? new Set(items.map(p => p[FIELDS[level + 1]]).filter(Boolean)).size : 0;
     const name = k || NONE[level];
     const c = colorFor(name);
     const small = k ? (subs ? `${subs} ${LEVELS[level + 1].toLowerCase()} · ` : "") + `${items.length} địa điểm` : (level === 0 ? "Cần gán vùng / quận / phường" : `${items.length} địa điểm`);
-    return `<button class="nbc${k ? "" : " ghost"}" style="--c:${c}" data-child="${esc(encSeg(k))}">
+    return hd + `<button class="nbc${k ? "" : " ghost"}" style="--c:${c}" data-child="${esc(encSeg(k))}">
       <span class="glyph">${k ? esc(initials(name)) : "?"}</span>
       <span class="cnt">${items.length}</span>
       <h3>${esc(name)}</h3><small>${esc(small)}</small><span class="cats">${catSummary(items)}</span>${barHtml(priceCounts(items))}
@@ -817,7 +928,7 @@ function readMenuRows(p) {
 }
 function setField(p, name, val) {
   if (name === "lists") p.lists = [...new Set(val.split(",").map(s => s.trim()).filter(Boolean))];
-  else if (FIELDS.includes(name)) p[name] = name === "region" ? normProvince(val) : normUnit(val);
+  else if (FIELDS.includes(name)) { p[name] = name === "region" ? normProvince(val) : normUnit(val); p.lk = "m"; }
   else if (name === "name") p.name = val.trim() || p.name;
   else if (name === "cat") p.cat = val;
   else p[name] = val.trim();
@@ -894,7 +1005,7 @@ sheetBody.addEventListener("click", async e => {
   if (act === "reparse") {
     const addr = $("[name=address]", sheetBody).value;
     if (!addr.trim()) return toast("Chưa có địa chỉ để tách");
-    Object.assign(p, parseAddress(addr)); p.address = addr.trim(); save();
+    p.address = addr.trim(); delete p.lk; Object.assign(p, classify(p) || parseAddress(addr)); save();
     FIELDS.forEach(f => $(`[name=${f}]`, sheetBody).value = p[f]);
     toast("Đã tách: " + ([p.area, p.district, p.region].filter(Boolean).join(", ") || "không nhận ra"));
     return;
@@ -1016,7 +1127,7 @@ function openSettings() {
     <div class="fld">Mốc giá (nghìn đồng, so với giá trung bình các món trong thực đơn)
       <div class="g3"><input type="number" min="1" name="t0" value="${a}" aria-label="Mốc 1"><input type="number" min="1" name="t1" value="${b}" aria-label="Mốc 2"><input type="number" min="1" name="t2" value="${c}" aria-label="Mốc 3"></div></div>
     <p class="hint" id="thPrev"></p>
-    <div class="btns"><button class="pill" data-s="remenu">${I.menu}Lấy thực đơn từ ghi chú (mục chưa có thực đơn)</button><button class="pill" data-s="recat">${I.tag}Tự phân loại (mục chưa phân loại)</button><button class="pill" data-s="reparse">${I.wand}Tách lại vùng từ địa chỉ (mục chưa phân vùng)</button></div>
+    <div class="btns"><button class="pill" data-s="remenu">${I.menu}Lấy thực đơn từ ghi chú (mục chưa có thực đơn)</button><button class="pill" data-s="recat">${I.tag}Tự phân loại (mục chưa phân loại)</button><button class="pill" data-s="reparse">${I.map}Xếp lại tỉnh › quận theo bản đồ hành chính</button></div>
     <div class="btns"><button class="pill" data-s="fill">${I.wand}Tự động bổ sung từ Google / tìm địa chỉ</button><button class="pill" data-s="origin">${I.pin}Vị trí xuất phát & phương tiện</button></div>
     <hr style="border:0;border-top:1px solid var(--line);margin:0;width:100%">
     <div class="btns"><button class="pill primary" data-s="backup">Tải bản sao lưu (.json)</button><button class="pill" data-s="copy">Sao chép bản sao lưu</button>
@@ -1037,7 +1148,11 @@ function openSettings() {
   prev();
   modalBody.addEventListener("change", e => {
     const cm = /^cfg-(\w+)$/.exec(e.target.name || "");
-    if (cm) { lsSet("sodiadiem.cfg." + cm[1], e.target.value.trim()); toast("Đã lưu"); return; }
+    if (cm) {
+      const v = e.target.value.trim();
+      if (cm[1] === "placesApiKey" && v && !/^AIza[\w-]{30,}$/.test(v)) { e.target.value = cfg("placesApiKey"); return toast(/^AQ\./.test(v) ? "Đây là khóa Gemini (AI Studio), Google Maps không nhận — cần khóa bắt đầu bằng AIza" : "Khóa Places phải bắt đầu bằng AIza…"); }
+      lsSet("sodiadiem.cfg." + cm[1], v); toast("Đã lưu"); return;
+    }
     if (/^t\d$/.test(e.target.name)) {
       const v = [0, 1, 2].map(i => Math.max(1, +$(`[name=t${i}]`, modalBody).value || 1)).sort((x, y) => x - y);
       db.th = v; save(); prev();
@@ -1061,7 +1176,7 @@ function openSettings() {
     if (k === "origin") { stop = true; openOrigin(); return; }
     if (k === "remenu") { let n = 0; for (const p of db.places) if (!p.menu.length) { p.menu = parseMenu(p.note); if (p.menu.length) n++; } save(); toast(`Đã lấy thực đơn cho ${n} mục`); }
     if (k === "recat") { let n = 0; for (const p of db.places) if (!CAT[p.cat]) { p.cat = guessCat(p); if (p.cat) n++; } save(); toast(`Đã phân loại ${n} mục`); }
-    if (k === "reparse") { let n = 0; for (const p of db.places) if (!p.region && p.address) { Object.assign(p, parseAddress(p.address)); if (p.region) n++; } save(); toast(`Đã xếp vùng cho ${n} mục`); }
+    if (k === "reparse") { if (!(await loadAdmin())) return toast("Chưa tải được dữ liệu bản đồ hành chính — thử lại khi có mạng"); for (const p of db.places) if (p.lk !== "m") delete p.lk; const n = reclassAll(); save(); render(); toast(`Đã xếp lại ${n} địa điểm theo tỉnh › quận`); }
     if (k === "backup") download();
     if (k === "wipe") { if (await askConfirm(`Xóa toàn bộ ${db.places.length} địa điểm? Không hoàn tác được — nên sao lưu trước.`, "Xóa toàn bộ")) { db.places = []; save(); render(); toast("Đã xóa toàn bộ"); } }
     if (k === "copy") {
@@ -1098,7 +1213,7 @@ function openBulkLoc() {
   wireLocSuggest(modalBody);
   $("[data-s=ok]", modalBody).addEventListener("click", () => {
     const v = { region: normProvince($("[name=region]", modalBody).value), district: normUnit($("[name=district]", modalBody).value), area: normUnit($("[name=area]", modalBody).value) };
-    for (const id of ids) { const p = byId(id); if (p) { for (const f of FIELDS) if (v[f]) p[f] = v[f]; p.updatedAt = Date.now(); } }
+    for (const id of ids) { const p = byId(id); if (p) { for (const f of FIELDS) if (v[f]) p[f] = v[f]; p.lk = "m"; p.updatedAt = Date.now(); } }
     save(); st.sel = new Set(); closeModal();
     const left = db.places.filter(p => inScope(p, st.path)).length;
     const dest = []; for (const f of FIELDS) { if (!v[f]) break; dest.push(v[f]); }
@@ -1176,7 +1291,7 @@ const coverPic = p => (p.photos || []).find(x => x.tag === "mon") || (p.photos |
 
 /* ---------- Google: đăng nhập + đồng bộ qua Google Drive (thư mục ẩn của ứng dụng) ---------- */
 const CFG = Object.assign({ googleClientId: "", placesApiKey: "" }, window.SDD_CONFIG || {});
-const cfg = k => (lsGet("sodiadiem.cfg." + k) || CFG[k] || "").trim();
+const cfg = k => { const v = (lsGet("sodiadiem.cfg." + k) || CFG[k] || "").trim(); return k === "placesApiKey" && v && !/^AIza/.test(v) ? "" : v; }; // khóa AQ.… (Gemini) không dùng được cho Maps → coi như chưa có
 const REDIRECT = () => location.origin + location.pathname.replace(/index\.html$/, "");
 const AUTH = "sodiadiem.auth", SCOPE = "openid email profile https://www.googleapis.com/auth/drive.appdata";
 const DRV = "https://www.googleapis.com/drive/v3", UPL = "https://www.googleapis.com/upload/drive/v3";
@@ -2111,6 +2226,7 @@ function setupApp() {
 }
 
 if (origin && origin.type === "here" && Date.now() - (origin.at || 0) > 15 * 60e3) hereNow(true).then(() => render()).catch(() => {});
-authReturn(); setTheme(lsGet("sodiadiem.theme") || "pastel"); load(); readHash(); render(); setupApp(); setupLightbox(); setSync(signedIn() ? "busy" : "off"); afterAuth();
-window.__sodiadiem = { parseAddress, parseMenu, guessCat, menuStats, mergeRemote, db: () => db, sync }; // để kiểm thử
+authReturn(); setTheme(lsGet("sodiadiem.theme") || "pastel"); load(); readHash(); render();
+loadAdmin().then(ok => { if (!ok) return; const n = reclassAll(); if (n) save(); render(); }); setupApp(); setupLightbox(); setSync(signedIn() ? "busy" : "off"); afterAuth();
+window.__sodiadiem = { classify, reclassAll, loadAdmin, setAdmin, districtAt, parseAddress, parseMenu, guessCat, menuStats, mergeRemote, db: () => db, sync }; // để kiểm thử
 })();
