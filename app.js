@@ -718,7 +718,7 @@ function openPlace(id) {
       <div id="picsBox">${picsHtml(p)}</div>
       <p class="hint">Chụp/chọn ảnh món ăn, không gian, tờ thực đơn. Ảnh được nén nhỏ và đồng bộ theo tài khoản Google.</p></div>
     <div class="fld menu-box"><div class="menu-h"><span>⭐ Ảnh & đánh giá trên Google Maps</span></div>
-      <div id="gBox">${cfg("placesApiKey") ? `<button type="button" class="pill" data-act="gload">${I.img}Xem ảnh món, không gian & đánh giá</button>` : `<a class="gmap-card" href="${esc(mapLink(p))}" target="_blank" rel="noopener"><span>📸</span><span><b>Xem ảnh món, không gian & đánh giá</b><small>Mở quán này trong Google Maps → tab Ảnh, Thực đơn, Bài đánh giá</small></span>${I.chev}</a>`}</div></div>
+      <div id="gBox">${cfg("placesApiKey") ? `<button type="button" class="pill" data-act="gload">${I.img}Xem ảnh món, không gian & đánh giá</button>` : `<a class="gmap-card" href="${esc(mapLink(p))}" target="_blank" rel="noopener"><span>📸</span><span><b>Xem ảnh món, không gian & đánh giá</b><small>Mở quán này trong Google Maps → tab Ảnh, Thực đơn, Bài đánh giá</small></span>${I.chev}</a><p class="hint">Muốn ảnh & đánh giá <b>tự hiện ngay ở đây</b>: thêm khóa Google Places. <button type="button" class="linkbtn" data-act="gkey">Thêm khóa</button></p>`}</div></div>
     <div class="fld menu-box"><div class="menu-h"><span>${I.menu}Thực đơn / bảng giá</span><span id="menuSum">${menuSumHtml(p)}</span></div>
       <div id="menuRows">${menuRowsHtml(p.menu, p.photos)}</div>
       <div class="btns"><button type="button" class="pill" data-act="addItem">${I.plus}Thêm món</button><button type="button" class="pill" data-act="pasteMenu">Dán cả thực đơn</button></div>
@@ -737,7 +737,7 @@ function openPlace(id) {
   sheet.classList.add("open");
   document.body.style.overflow = "hidden";
   hydratePics(sheetBody);
-  if (cfg("placesApiKey") && p.gid && navigator.onLine) loadGoogle(p, $("#gBox", sheetBody));
+  if (cfg("placesApiKey") && navigator.onLine) loadGoogle(p, $("#gBox", sheetBody)); // tự lấy ảnh & đánh giá Google
 }
 const GRAB = `<div class="grab-zone" data-grab><div class="grab"></div></div>`;
 function closeSheet() { if (sheet.contains(document.activeElement)) document.activeElement.blur(); sheet.classList.remove("open"); sheetId = null; document.body.style.overflow = ""; render(); }
@@ -799,6 +799,7 @@ sheetBody.addEventListener("click", async e => {
   }
   if (act === "gload") { loadGoogle(p, $("#gBox", sheetBody)); return; }
   if (act === "origin") { openOrigin(); return; }
+  if (act === "gkey") { openGKey(); return; }
   if (act === "itemPic") {
     readMenuRows(p); const it = p.menu[+a.closest(".mi").dataset.i]; if (!it) return;
     const fi = document.createElement("input"); fi.type = "file"; fi.accept = "image/*";
@@ -1637,6 +1638,24 @@ async function fillAddresses(todo, onStep, stop) {
   return ok;
 }
 
+function openGKey() {
+  openModal(`${dlgHead("Ảnh & đánh giá Google tự hiện")}
+    <p>Google chỉ cho lấy ảnh & đánh giá qua <b>Places API</b> bằng khóa riêng của bạn (miễn phí trong hạn mức hằng tháng; ảnh & đánh giá được tải trực tiếp mỗi lần xem, không lưu lại).</p>
+    <ol class="steps"><li>Vào <b>console.cloud.google.com</b> (cùng dự án đã tạo đăng nhập) → ô tìm kiếm gõ <b>Places API (New)</b> → <b>Enable</b>. Google có thể yêu cầu gắn thẻ thanh toán (vẫn không mất tiền nếu dùng trong hạn mức miễn phí).</li>
+      <li><b>APIs & Services → Credentials → Create credentials → API key</b>.</li>
+      <li>Bấm vào khóa vừa tạo → <b>Application restrictions: Websites</b> → thêm <code>https://uyenphuowng-cyber.github.io/*</code>; <b>API restrictions</b> → chọn <b>Places API (New)</b> → Save.</li>
+      <li>Dán khóa (bắt đầu bằng <code>AIza</code>) vào ô dưới.</li></ol>
+    <label class="fld">Khóa Places API<input name="gk" value="${esc(cfg("placesApiKey"))}" placeholder="AIza…" autocomplete="off"></label>
+    <div class="btns"><button class="pill primary" data-k="save">${I.check}Lưu</button></div>
+    <p class="hint">Khóa Gemini trong Google AI Studio không dùng được cho việc này.</p>`, "Khóa Google");
+  modalBody.addEventListener("click", e => {
+    if (!e.target.closest("[data-k]")) return;
+    const v = $("[name=gk]", modalBody).value.trim();
+    if (v && !/^AIza[\w-]{30,}$/.test(v)) return toast("Khóa phải bắt đầu bằng AIza…");
+    lsSet("sodiadiem.cfg.placesApiKey", v); closeModal(); toast(v ? "Đã lưu — mở quán là tự hiện ảnh & đánh giá" : "Đã xóa khóa");
+    if (sheetId) openPlace(sheetId);
+  });
+}
 function openFill() {
   const todo = db.places.filter(p => !p.region && !notPlace(p));
   const useG = !!cfg("placesApiKey");
@@ -1876,7 +1895,11 @@ window.addEventListener("online", () => { if (signedIn()) sync(); });
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const isStandalone = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 function setupApp() {
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    const had = !!navigator.serviceWorker.controller; let done = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !done) { done = true; location.reload(); } }); // có bản mới → tải lại một lần
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => { r.update().catch(() => {}); document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") r.update().catch(() => {}); }); }).catch(() => {});
+  }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // xin không tự xóa dữ liệu
   const box = $("#install");
   if (box && isIOS && !isStandalone() && location.protocol === "https:" && !lsGet("sodiadiem.noInstall")) {
