@@ -37,6 +37,15 @@ Nếu không có khóa, mỗi quán có nút **“Xem ảnh món, không gian & 
 
 Muốn xem ngay trong sổ: bật **Places API (New)** trong cùng dự án → tạo **API key** → giới hạn *HTTP referrers* về `https://<tên-github>.github.io/*` và chỉ cho phép Places API → điền vào `placesApiKey`. Google tính phí theo lượt gọi, nhưng có hạn mức miễn phí mỗi tháng. Ứng dụng chỉ lưu mã quán (place ID); ảnh và đánh giá được tải trực tiếp mỗi lần xem, đúng điều khoản của Google.
 
+## Danh sách theo dõi / được chia sẻ
+
+Google Takeout **không xuất** các danh sách bạn theo dõi hoặc được người khác chia sẻ (mục "Những danh sách mà bạn đã lưu" trong app Google Maps). Để nhập: **＋ → Danh sách chia sẻ**, rồi làm theo các bước hiện trên màn hình. Nên làm trên máy tính: mở link danh sách, dán link vào ô, mở trang dữ liệu, chép toàn bộ rồi dán lại.
+
+## Địa chỉ & số phút đi
+
+- **Tìm địa chỉ tự động**: dành cho các mục chưa có vùng / quận / phường. Có khóa Places API thì tìm bằng Google (chính xác); không có thì tìm bằng OpenStreetMap (miễn phí, nhưng quán nhỏ thường không tìm thấy theo tên).
+- **Vị trí xuất phát**: chọn vị trí hiện tại, một quán đã lưu hoặc một địa chỉ bất kỳ, và chọn phương tiện 🚶 / 🛵 / 🚗. Mỗi quán hiện số phút ước tính; chế độ xếp **Gần** sắp các quán theo khoảng cách. Nút **Chỉ đường** mở Google Maps để tính chính xác theo giao thông lúc đó.
+
 ## Cài lên iPhone
 
 Mở trang bằng **Safari** → **Chia sẻ** → **Thêm vào MH chính**. Mở ứng dụng rồi đăng nhập Google một lần là có lại toàn bộ sổ.

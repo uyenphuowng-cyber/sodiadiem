@@ -11,9 +11,9 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const fold = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
 const cmpVi = (a, b) => a.localeCompare(b, "vi", { numeric: true, sensitivity: "base" });
-const LEVELS = ["Vùng", "Quận", "Khu"];
+const LEVELS = ["Vùng", "Quận", "Phường"];
 const FIELDS = ["region", "district", "area"];
-const NONE = ["Chưa phân vùng", "Chưa rõ quận", "Chưa rõ khu"];
+const NONE = ["Chưa phân vùng", "Chưa rõ quận", "Chưa rõ phường"];
 const PALETTE = ["#bfc4ff", "#b2f9e7", "#f4adcf", "#fff3a3", "#f3c8ff", "#a9dcff", "#ffc9b5", "#cdf5b0", "#d7c7ff", "#ffb8d2"];
 
 const I = {
@@ -32,6 +32,7 @@ const I = {
   cloud: '<svg class="i" viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg>',
   sync: '<svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.5L20 16M20 20v-4h-4"/></svg>',
   img: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
+  dir: '<svg class="i" viewBox="0 0 24 24"><path d="M12 2l10 10-10 10L2 12z"/><path d="M9 13v-2h5V8.5l3 3-3 3V13z"/></svg>',
   logo: '<svg class="i" viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"/><path d="M12 15s-3-2.6-3-5a3 3 0 0 1 6 0c0 2.4-3 5-3 5z"/></svg>',
 };
 
@@ -428,7 +429,7 @@ function readHash() {
   st.p = sp.has("p") ? +sp.get("p") : null;
   st.c = sp.get("c") || "";
   st.l = sp.get("l");
-  st.g = sp.get("g") === "loai" ? "loai" : "gia";
+  st.g = ["loai", "gan"].includes(sp.get("g")) ? sp.get("g") : "gia";
 }
 function hashFor(path, o = {}) {
   const v = Object.assign({ p: st.p, c: st.c, l: st.l, g: st.g }, o);
@@ -436,7 +437,7 @@ function hashFor(path, o = {}) {
   if (v.p != null) sp.set("p", v.p);
   if (v.c) sp.set("c", v.c);
   if (v.l) sp.set("l", v.l);
-  if (v.g === "loai") sp.set("g", "loai");
+  if (v.g && v.g !== "gia") sp.set("g", v.g);
   const q = sp.toString();
   return "#/" + (path.length ? "v/" + path.map(encSeg).join("/") : "") + (q ? "?" + q : "");
 }
@@ -523,7 +524,7 @@ function rowHtml(p, level) {
     ${st.sel ? `<input type="checkbox" class="chk" data-chk="${p.id}" ${sel ? "checked" : ""} aria-label="Chọn ${esc(p.name)}">` : ""}
     ${coverPic(p) ? `<span class="thumb" title="${esc(ci.name)}"><img data-pic="${coverPic(p).id}" alt=""><i>${ci.icon}</i></span>` : `<span class="cat-ic" title="${esc(ci.name)}">${ci.icon}</span>`}
     <button class="main" data-open="${p.id}"><b>${esc(p.name)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}${menuTxt ? `<small class="menu-l">${esc(menuTxt)}${s.n > 3 ? ` · +${s.n - 3} món` : ""}</small>` : p.note ? `<small class="note">${esc(p.note.split("\n")[0])}</small>` : ""}${p.lists && p.lists.length ? `<span class="lists">${p.lists.map(l => `<span>${esc(l)}</span>`).join("")}</span>` : ""}</button>
-    <span class="price"><span class="tag" style="--tc:${tierVar(s.tier)}" title="${esc(T[s.tier].name)}">${T[s.tier].sym}</span>${s.n ? `<small>${esc(rangeText(s))}</small>` : ""}</span>
+    <span class="price"><span class="tag" style="--tc:${tierVar(s.tier)}" title="${esc(T[s.tier].name)}">${T[s.tier].sym}</span>${s.n ? `<small>${esc(rangeText(s))}</small>` : ""}${travelChip(p)}</span>
     <a class="ic" href="${esc(mapLink(p))}" target="_blank" rel="noopener" title="Mở trong Google Maps" aria-label="Mở ${esc(p.name)} trong Google Maps">${I.pin}</a>
   </div>`;
 }
@@ -568,7 +569,7 @@ function childCards(scope, level) {
     const subs = level < 2 ? new Set(items.map(p => p[FIELDS[level + 1]]).filter(Boolean)).size : 0;
     const name = k || NONE[level];
     const c = colorFor(name);
-    const small = k ? (subs ? `${subs} ${LEVELS[level + 1].toLowerCase()} · ` : "") + `${items.length} địa điểm` : (level === 0 ? "Cần gán vùng / quận / khu" : `${items.length} địa điểm`);
+    const small = k ? (subs ? `${subs} ${LEVELS[level + 1].toLowerCase()} · ` : "") + `${items.length} địa điểm` : (level === 0 ? "Cần gán vùng / quận / phường" : `${items.length} địa điểm`);
     return `<button class="nbc${k ? "" : " ghost"}" style="--c:${c}" data-child="${esc(encSeg(k))}">
       <span class="glyph">${k ? esc(initials(name)) : "?"}</span>
       <span class="cnt">${items.length}</span>
@@ -589,19 +590,23 @@ function renderView() {
     if (!db.places.length) { main.innerHTML = welcomeHtml(); renderSelbar(); return; }
     const regions = new Set(db.places.map(p => p.region).filter(Boolean)).size;
     const unsorted = db.places.filter(p => !p.region).length, noMenu = db.places.filter(p => !ptier(p)).length, noCat = db.places.filter(p => !CAT[p.cat]).length;
-    h += `<section class="head"><div class="t"><span class="kicker">Mục lục</span><h1>Các vùng đã lưu</h1><p><span class="only-desk">Bấm vào một vùng để mở; bấm ‹ hoặc Esc để quay ra.</span><span class="only-mob">Chạm để mở · vuốt từ mép trái để quay ra · giữ lâu một quán để chọn nhiều.</span></p></div>
+    if (st.l) h += `<section class="head"><div class="t"><span class="kicker">Danh sách</span><h1>${esc(st.l)}</h1><p>${scopeAll.filter(p => (p.lists || []).includes(st.l)).length} địa điểm · chọn vùng → quận → phường</p></div><div class="acts" style="display:flex"><button class="pill" data-l="">${I.x}Tất cả danh sách</button></div></section>`;
+    else h += `<section class="head"><div class="t"><span class="kicker">Mục lục</span><h1>Các vùng đã lưu</h1><p><span class="only-desk">Bấm vào một vùng để mở; bấm ‹ hoặc Esc để quay ra.</span><span class="only-mob">Chạm để mở · vuốt từ mép trái để quay ra · giữ lâu một quán để chọn nhiều.</span></p></div>
       <div class="acts"><button class="pill" data-act="select">${I.check}${st.sel ? "Thôi chọn" : "Chọn nhiều"}</button></div></section>
       <div class="stats"><div class="stat"><b>${db.places.length}</b><small>địa điểm</small></div><div class="stat"><b>${regions}</b><small>vùng</small></div>
       ${unsorted ? `<button class="stat" data-child="~"><b>${unsorted}</b><small>chưa phân vùng ›</small></button>` : ""}
       ${noCat ? `<button class="stat" data-act="nocat"><b>${noCat}</b><small>chưa phân loại ›</small></button>` : ""}
       ${noMenu ? `<button class="stat" data-act="nomenu"><b>${noMenu}</b><small>chưa có thực đơn ›</small></button>` : ""}</div>`;
+    if (!st.l) h += listCards();
+    const nofill = db.places.filter(p => !p.region && !notPlace(p)).length;
+    if (nofill && !st.l) h += `<div class="demo-note"><span><b>${nofill} địa điểm chưa có vùng / quận / phường</b> (danh sách Google thường không kèm địa chỉ).</span><button class="pill primary" data-act="fill">${I.wand}Tìm địa chỉ tự động</button></div>`;
     const junk = db.places.filter(notPlace).length;
     if (junk) h += `<div class="demo-note"><span><b>${junk} mục không phải địa điểm</b> (ảnh, bài viết, trang web bạn lưu từ Google) bị nhập lẫn vào.</span><button class="pill danger" data-act="deljunk">${I.trash}Xóa ${junk} mục này</button></div>`;
     if (db.places.some(p => p.src === "demo")) h += `<div class="demo-note"><span>Đang có <b>dữ liệu mẫu</b> để xem thử. Nhập dữ liệu thật từ Google Maps rồi xóa mẫu đi.</span><button class="pill" data-act="cleardemo">${I.trash}Xóa dữ liệu mẫu</button></div>`;
     h += tabsHtml(scopeAll);
     h += `<div class="grid">${childCards(scope, 0)}<button class="nbc add" data-act="import">${I.plus}<span>Thêm / nhập địa điểm</span></button></div>`;
     if (!scope.length) h += `<div class="empty">Không có địa điểm nào khớp bộ lọc.</div>`;
-    else if (st.p != null || st.c || st.l) h += listHead(scope) + (st.g === "loai" ? typeSections(scope, 0) : tierSections(scope, 0));
+    else if (st.p != null || st.c || st.l) h += listHead(scope) + sections(scope, 0);
   } else {
     const name = st.path[level - 1] || NONE[level - 1];
     const meta = [`${scope.length}${scope.length !== scopeAll.length ? "/" + scopeAll.length : ""} địa điểm`];
@@ -616,14 +621,24 @@ function renderView() {
       }
     }
     h += listHead(scope);
-    h += st.g === "loai" ? typeSections(scope, level) : tierSections(scope, level);
+    h += sections(scope, level);
   }
   main.innerHTML = h;
   renderSelbar();
 }
+const sections = (list, level) => st.g === "gan" ? nearSections(list, level) : st.g === "loai" ? typeSections(list, level) : tierSections(list, level);
+const LIST_IC = l => /muốn|want/i.test(l) ? "🚩" : /yêu thích|favo/i.test(l) ? "❤️" : /sao|star/i.test(l) ? "⭐" : /mặc định|default/i.test(l) ? "🔖" : /nhăm|ăn|food|quán/i.test(l) ? "🍲" : /du lịch|travel/i.test(l) ? "🧳" : "📋";
+function listCards() {
+  const m = new Map(); for (const p of db.places) for (const l of p.lists || []) m.set(l, (m.get(l) || 0) + 1);
+  if (!m.size) return "";
+  const ls = [...m].sort((a, b) => b[1] - a[1] || cmpVi(a[0], b[0]));
+  return `<div class="sec-h"><h2>Danh sách của bạn</h2><span class="line"></span><button class="pill" data-act="sharedlist">${I.plus}Thêm danh sách chia sẻ</button></div>
+    <div class="lcards">${ls.map(([l, n]) => `<button class="lcard" data-l="${esc(l)}" style="--c:${colorFor(l)}"><span class="li">${LIST_IC(l)}</span><b>${esc(l)}</b><small>${n} địa điểm</small></button>`).join("")}</div>
+    <div class="sec-h"><h2>Theo khu vực</h2><span class="line"></span></div>`;
+}
 function listHead(scope) {
-  return `<div class="sec-h"><h2>Địa điểm</h2><span class="line"></span>
-    <div class="seg sm" role="group" aria-label="Xếp theo"><button data-g="gia" aria-pressed="${st.g === "gia"}">₫ Theo giá</button><button data-g="loai" aria-pressed="${st.g === "loai"}">${I.tag}Theo loại</button></div>
+  return `${originBar()}<div class="sec-h"><h2>Địa điểm</h2><span class="line"></span>
+    <div class="seg sm" role="group" aria-label="Xếp theo"><button data-g="gia" aria-pressed="${st.g === "gia"}">₫ Giá</button><button data-g="loai" aria-pressed="${st.g === "loai"}">${I.tag}Loại</button><button data-g="gan" aria-pressed="${st.g === "gan"}">${I.pin}Gần</button></div>
     ${st.sel ? `<button class="pill" data-act="selall">Chọn tất cả ${scope.length}</button>` : ""}</div>`;
 }
 function renderSearch() {
@@ -640,7 +655,7 @@ function renderSearch() {
 function welcomeHtml() {
   return `<section class="hero"><span class="kicker">Sổ địa điểm</span><h1>Gom mọi chỗ đã lưu trên Google Maps vào một cuốn sổ</h1>
     <p>Địa điểm được xếp theo <b>Vùng › Quận › Khu</b>, chia theo <b>loại</b> (đồ ăn Việt / Hàn / Nhật…, cà phê, kem, vui chơi…) và <b>mức giá tính từ thực đơn</b>. Quán chưa có thực đơn nằm ở mục riêng. Bấm vào để mở, bấm ra để quay lại — như lật sổ.</p>
-    <ol><li>Tải dữ liệu đã lưu từ <b>Google Takeout</b> (tệp .zip).</li><li>Thả tệp vào đây — trang tự tách vùng / quận / khu, đoán loại từ tên quán, lấy món + giá từ ghi chú.</li><li>Mở từng quán để thêm thực đơn còn thiếu.</li></ol>
+    <ol><li>Tải dữ liệu đã lưu từ <b>Google Takeout</b> (tệp .zip).</li><li>Thả tệp vào đây — trang tự tách vùng / quận / phường, đoán loại từ tên quán, lấy món + giá từ ghi chú.</li><li>Mở từng quán để thêm thực đơn còn thiếu.</li></ol>
     ${signedIn() ? "" : `<button class="gbtn" data-act="signin"><span class="g">G</span>Đăng nhập Gmail để đồng bộ mọi máy</button>`}
     <div class="acts"><button class="pill primary" data-act="import">${I.plus}Nhập từ Google Maps</button><button class="pill" data-act="manual">Thêm thủ công</button><button class="pill" data-act="demo">${I.map}Xem thử dữ liệu mẫu</button></div>
     <p class="hint">${signedIn() ? `Đang đồng bộ với ${esc(auth.email)}.` : "Chưa đăng nhập: dữ liệu chỉ nằm trên máy này. Đăng nhập Google để có cùng một sổ trên iPhone, máy tính…"}</p></section>`;
@@ -695,8 +710,9 @@ function openPlace(id) {
   const p = byId(id); if (!p) return;
   sheetId = id; picTag = "";
   sheetBody.innerHTML = `${GRAB}
-    <div class="panel-h"><span class="kicker k">Chi tiết địa điểm</span><a class="pill" href="${esc(mapLink(p))}" target="_blank" rel="noopener">${I.pin}Mở Google Maps</a><button class="ic" data-close title="Đóng (Esc)" aria-label="Đóng">${I.x}</button></div>
+    <div class="panel-h"><span class="kicker k">Chi tiết địa điểm</span><button class="ic" data-close title="Đóng (Esc)" aria-label="Đóng">${I.x}</button></div>
     <label class="fld">Tên<input class="big" name="name" value="${esc(p.name)}"></label>
+    ${placeInfoHtml(p)}
     <label class="fld">Loại địa điểm${catSelect(p.cat)}</label>
     <div class="fld menu-box"><div class="menu-h"><span>${I.img}Hình ảnh của quán</span></div>
       <div id="picsBox">${picsHtml(p)}</div>
@@ -782,6 +798,7 @@ sheetBody.addEventListener("click", async e => {
     p.updatedAt = Date.now(); save(); refreshMenu(p); return;
   }
   if (act === "gload") { loadGoogle(p, $("#gBox", sheetBody)); return; }
+  if (act === "origin") { openOrigin(); return; }
   if (act === "itemPic") {
     readMenuRows(p); const it = p.menu[+a.closest(".mi").dataset.i]; if (!it) return;
     const fi = document.createElement("input"); fi.type = "file"; fi.accept = "image/*";
@@ -812,7 +829,7 @@ sheetBody.addEventListener("click", async e => {
     const hint = $("#lkHint", sheetBody); a.disabled = true; hint.textContent = "Đang hỏi OpenStreetMap…";
     try {
       const r = await lookup(p);
-      if (!r) { hint.textContent = "Không tìm thấy. Hãy nhập tay vùng / quận / khu."; return; }
+      if (!r) { hint.textContent = "Không tìm thấy. Hãy nhập tay vùng / quận / phường."; return; }
       if (p.lat == null) { p.lat = r.lat; p.lng = r.lng; }
       if (!p.address) p.address = r.address;
       for (const f of FIELDS) if (r[f]) p[f] = r[f];
@@ -848,7 +865,8 @@ function askConfirm(msg, okLabel = "Đồng ý") {
 
 function openImport(tab = "takeout", preset = {}) {
   openModal(`${dlgHead("Thêm địa điểm")}
-    <div class="seg" role="tablist"><button data-tab="takeout" aria-pressed="${tab === "takeout"}">Nhập từ Google Maps</button><button data-tab="manual" aria-pressed="${tab === "manual"}">Thêm thủ công</button></div>
+    <div class="seg" role="tablist"><button data-tab="takeout" aria-pressed="${tab === "takeout"}">Nhập từ Google Maps</button><button data-tab="shared" aria-pressed="${tab === "shared"}">Danh sách chia sẻ</button><button data-tab="manual" aria-pressed="${tab === "manual"}">Thêm thủ công</button></div>
+    <div data-pane="shared" ${tab === "shared" ? "" : "hidden"} style="display:grid;gap:12px" id="sharedPane"></div>
     <div data-pane="takeout" ${tab === "takeout" ? "" : "hidden"} style="display:grid;gap:14px">
       <ol class="steps">
         <li>Mở <a href="https://takeout.google.com/" target="_blank" rel="noopener"><b>takeout.google.com</b></a> → bấm <b>Bỏ chọn tất cả</b>.</li>
@@ -856,6 +874,7 @@ function openImport(tab = "takeout", preset = {}) {
         <li><b>Bước tiếp theo</b> → <b>Tạo bản xuất</b> → tải tệp <b>.zip</b> từ email Google gửi.</li>
         <li>Thả cả tệp .zip (hoặc các tệp .csv / <i>Saved Places.json</i> bên trong) vào ô dưới.</li>
       </ol>
+      <p class="hint">⚠️ Danh sách bạn <b>theo dõi / được chia sẻ</b> không có trong Takeout — dùng tab <b>Danh sách chia sẻ</b>.</p>
       <label class="drop" id="drop"><svg class="i" viewBox="0 0 24 24" style="width:30px;height:30px"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
         <span><b>Kéo thả tệp vào đây</b> hoặc bấm để chọn</span><small>.zip · .csv · .json — đọc ngay trên máy bạn</small>
         <input type="file" id="file" multiple accept=".zip,.csv,.json,.geojson" hidden></label>
@@ -867,12 +886,13 @@ function openImport(tab = "takeout", preset = {}) {
       <label class="fld">Tên địa điểm *<input name="name" required></label>
       <label class="fld">Loại địa điểm${catSelect("", "cat", true)}</label>
       <label class="fld">Thực đơn / bảng giá (mỗi dòng một món)<textarea name="menu" rows="3" placeholder="Phở bò tái 60k&#10;Trà đá 5k"></textarea></label>
-      <label class="fld">Địa chỉ (dán vào sẽ tự tách vùng / quận / khu)<input name="address" placeholder="12 Lý Tự Trọng, Bến Nghé, Quận 1, TP. Hồ Chí Minh"></label>
+      <label class="fld">Địa chỉ (dán vào sẽ tự tách vùng / quận / phường)<input name="address" placeholder="12 Lý Tự Trọng, Bến Nghé, Quận 1, TP. Hồ Chí Minh"></label>
       ${locFields(preset)}
       <label class="fld">Ghi chú<textarea name="note" rows="2" placeholder="VD: mở tới 22h, nên đặt bàn"></textarea></label>
       <label class="fld">Danh sách<input name="lists" list="dlList" placeholder="VD: Muốn đến"></label>
       <div class="btns"><button class="pill primary" type="submit">${I.plus}Thêm vào sổ</button></div>
     </form>`, "Thêm địa điểm");
+  openSharedImport($("#sharedPane", modalBody));
   modalBody.addEventListener("click", e => {
     const t = e.target.closest("[data-tab]");
     if (t) { $$("[data-tab]", modalBody).forEach(b => b.setAttribute("aria-pressed", b === t)); $$("[data-pane]", modalBody).forEach(p => p.hidden = p.dataset.pane !== t.dataset.tab); }
@@ -923,8 +943,7 @@ function openSettings() {
       <div class="g3"><input type="number" min="1" name="t0" value="${a}" aria-label="Mốc 1"><input type="number" min="1" name="t1" value="${b}" aria-label="Mốc 2"><input type="number" min="1" name="t2" value="${c}" aria-label="Mốc 3"></div></div>
     <p class="hint" id="thPrev"></p>
     <div class="btns"><button class="pill" data-s="remenu">${I.menu}Lấy thực đơn từ ghi chú (mục chưa có thực đơn)</button><button class="pill" data-s="recat">${I.tag}Tự phân loại (mục chưa phân loại)</button><button class="pill" data-s="reparse">${I.wand}Tách lại vùng từ địa chỉ (mục chưa phân vùng)</button></div>
-    <div class="btns"><button class="pill" data-s="osm" ${withCoords ? "" : "disabled"}>${I.map}Tự tìm vùng qua OpenStreetMap (${withCoords} mục có tọa độ)</button></div>
-    <div class="progress" id="osmProg" hidden><i></i></div><p class="hint" id="osmHint"></p>
+    <div class="btns"><button class="pill" data-s="fill">${I.map}Tìm địa chỉ cho mục chưa có vùng</button><button class="pill" data-s="origin">${I.pin}Vị trí xuất phát & phương tiện</button></div>
     <hr style="border:0;border-top:1px solid var(--line);margin:0;width:100%">
     <div class="btns"><button class="pill primary" data-s="backup">Tải bản sao lưu (.json)</button><button class="pill" data-s="copy">Sao chép bản sao lưu</button>
       <label class="pill" style="cursor:pointer">Khôi phục từ tệp<input type="file" accept=".json" hidden id="restoreFile"></label>
@@ -964,6 +983,8 @@ function openSettings() {
     const s = e.target.closest("[data-s]"); if (!s) return;
     const k = s.dataset.s;
     if (k === "account") { stop = true; openAccount(); return; }
+    if (k === "fill") { stop = true; openFill(); return; }
+    if (k === "origin") { stop = true; openOrigin(); return; }
     if (k === "remenu") { let n = 0; for (const p of db.places) if (!p.menu.length) { p.menu = parseMenu(p.note); if (p.menu.length) n++; } save(); toast(`Đã lấy thực đơn cho ${n} mục`); }
     if (k === "recat") { let n = 0; for (const p of db.places) if (!CAT[p.cat]) { p.cat = guessCat(p); if (p.cat) n++; } save(); toast(`Đã phân loại ${n} mục`); }
     if (k === "reparse") { let n = 0; for (const p of db.places) if (!p.region && p.address) { Object.assign(p, parseAddress(p.address)); if (p.region) n++; } save(); toast(`Đã xếp vùng cho ${n} mục`); }
@@ -1414,6 +1435,229 @@ function setTheme(t) {
   const m = $('meta[name="theme-color"]'); if (m) m.content = dark ? "#25233d" : "#d9dcff";
 }
 
+/* ---------- khoảng cách & thời gian đi từ vị trí đã chọn ---------- */
+const MODES = { walk: ["🚶", "Đi bộ", 4.8, 0, "walking"], moto: ["🛵", "Xe máy", 24, 2, "two-wheeler"], car: ["🚗", "Ô tô", 19, 4, "driving"] };
+let origin = null; try { origin = JSON.parse(lsGet("sodiadiem.origin") || "null"); } catch (e) { origin = null; }
+let tmode = MODES[lsGet("sodiadiem.mode")] ? lsGet("sodiadiem.mode") : "moto";
+const hasXY = p => p && p.lat != null && p.lng != null && !isNaN(p.lat);
+function kmBetween(a, b) {
+  const R = 6371, r = x => x * Math.PI / 180;
+  const dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+/* ước tính theo đường phố: đường đi ≈ 1,35 × đường chim bay; tốc độ trung bình trong phố */
+function travel(p, mode = tmode) {
+  if (!origin || !hasXY(p)) return null;
+  const km = kmBetween(origin, p) * 1.35, M = MODES[mode];
+  return { km, min: Math.max(1, Math.round(km / M[2] * 60 + (km > 0.3 ? M[3] : 0))) };
+}
+const fmtKm = km => km < 1 ? Math.round(km * 1000 / 10) * 10 + " m" : String(+km.toFixed(km < 10 ? 1 : 0)).replace(".", ",") + " km";
+const fmtMin = m => m < 60 ? m + " phút" : Math.floor(m / 60) + " giờ " + (m % 60 ? (m % 60) + "′" : "");
+function travelChip(p) { const t = travel(p); return t ? `<small class="tv">${MODES[tmode][0]} ${fmtMin(t.min)} · ${fmtKm(t.km)}</small>` : ""; }
+function dirLink(p, mode = tmode) {
+  const q = new URLSearchParams({ api: "1", destination: hasXY(p) ? `${p.lat},${p.lng}` : [p.name, p.address].filter(Boolean).join(", "), travelmode: MODES[mode][4] });
+  if (origin) q.set("origin", `${origin.lat},${origin.lng}`);
+  return "https://www.google.com/maps/dir/?" + q;
+}
+function saveOrigin(o) { origin = o; lsSet("sodiadiem.origin", o ? JSON.stringify(o) : ""); }
+function hereNow(silent = false) {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error("trình duyệt không hỗ trợ định vị"));
+    navigator.geolocation.getCurrentPosition(
+      pos => { saveOrigin({ type: "here", name: "Vị trí hiện tại", lat: pos.coords.latitude, lng: pos.coords.longitude, at: Date.now() }); res(origin); },
+      err => rej(new Error(err.code === 1 ? "bạn chưa cho phép dùng vị trí (Cài đặt iPhone → Safari → Vị trí)" : "không lấy được vị trí")),
+      { enableHighAccuracy: !silent, timeout: 12000, maximumAge: 120000 });
+  });
+}
+function originBar() {
+  const o = origin;
+  return `<button class="origin" data-act="origin">${I.pin}<span>${o ? `Từ <b>${esc(o.name)}</b>` : "Chọn vị trí xuất phát để xem số phút đi"}</span><span class="om">${MODES[tmode][0]} ${MODES[tmode][1]}</span></button>`;
+}
+function openOrigin() {
+  const withXY = db.places.filter(hasXY);
+  openModal(`${dlgHead("Đi từ đâu?")}
+    <div class="seg" role="group" aria-label="Phương tiện">${Object.entries(MODES).map(([k, m]) => `<button data-mode="${k}" aria-pressed="${tmode === k}">${m[0]} ${m[1]}</button>`).join("")}</div>
+    <button class="pill primary big-btn" data-o="here">${I.pin}Dùng vị trí hiện tại của tôi</button>
+    <label class="fld">Hoặc chọn một nơi (quán đã lưu, hoặc gõ địa chỉ rồi bấm Tìm)<input id="oq" placeholder="VD: nhà, 111 Xóm Chiếu Quận 4, tên quán…" autocomplete="off"></label>
+    <div class="btns"><button class="pill" data-o="geo">${I.map}Tìm địa chỉ này</button>${origin ? `<button class="pill" data-o="off">${I.x}Tắt khoảng cách</button>` : ""}</div>
+    <div id="oRes" class="o-res"></div>
+    <p class="hint">Thời gian là <b>ước tính</b> theo khoảng cách (${withXY.length}/${db.places.length} địa điểm có tọa độ). Bấm <b>Chỉ đường</b> trong từng quán để Google Maps tính chính xác theo giao thông lúc đó.</p>`, "Vị trí xuất phát");
+  const box = $("#oRes", modalBody), inp = $("#oq", modalBody);
+  const refreshSheet = () => { const sp = sheetId && byId(sheetId); const el = sp && $(".pinfo", sheetBody); if (el) el.outerHTML = placeInfoHtml(sp); };
+  const pick = o => { saveOrigin(o); closeModal(); render(); refreshSheet(); toast("Tính khoảng cách từ: " + o.name); };
+  const showSaved = () => {
+    const t = fold(inp.value.trim()); if (!t) { box.innerHTML = ""; return; }
+    const hits = withXY.filter(p => fold(p.name + " " + p.address).includes(t)).slice(0, 8);
+    box.innerHTML = hits.map(p => `<button class="o-item" data-pid="${p.id}"><b>${esc(p.name)}</b><small>${esc(p.address || [p.area, p.district, p.region].filter(Boolean).join(", "))}</small></button>`).join("");
+  };
+  inp.addEventListener("input", showSaved);
+  modalBody.addEventListener("click", async e => {
+    const m = e.target.closest("[data-mode]");
+    if (m) { tmode = m.dataset.mode; lsSet("sodiadiem.mode", tmode); $$("[data-mode]", modalBody).forEach(b => b.setAttribute("aria-pressed", b === m)); render(); refreshSheet(); return; }
+    const it = e.target.closest("[data-pid]"); if (it) { const p = byId(it.dataset.pid); return pick({ type: "place", name: p.name, lat: p.lat, lng: p.lng }); }
+    const gi = e.target.closest("[data-glat]"); if (gi) return pick({ type: "addr", name: gi.dataset.name, lat: +gi.dataset.glat, lng: +gi.dataset.glng });
+    const b = e.target.closest("[data-o]"); if (!b) return;
+    if (b.dataset.o === "off") { saveOrigin(null); closeModal(); render(); refreshSheet(); return; }
+    if (b.dataset.o === "here") { b.disabled = true; try { pick(await hereNow()); } catch (err) { toast("Không định vị được: " + err.message); } finally { b.disabled = false; } return; }
+    if (b.dataset.o === "geo") {
+      const q = inp.value.trim(); if (!q) return inp.focus();
+      box.innerHTML = `<p class="hint"><span class="spin"></span> Đang tìm…</p>`;
+      try {
+        const r = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=vi&countrycodes=vn&q=" + encodeURIComponent(q));
+        const j = await r.json();
+        box.innerHTML = j.length ? j.map(x => `<button class="o-item" data-glat="${x.lat}" data-glng="${x.lon}" data-name="${esc(q)}"><b>${esc(x.name || q)}</b><small>${esc(x.display_name)}</small></button>`).join("") : `<p class="hint">Không tìm thấy — thử ghi rõ hơn (số nhà, đường, quận).</p>`;
+      } catch (err) { box.innerHTML = `<p class="hint">Lỗi: ${esc(err.message)}</p>`; }
+    }
+  });
+}
+function travelBox(p) {
+  if (!hasXY(p)) return `<p class="hint">Chưa có tọa độ — bấm “Tìm vị trí tự động” bên dưới để tính số phút đi.</p>`;
+  if (!origin) return `<button class="pill" data-act="origin">${I.pin}Chọn vị trí xuất phát để xem số phút đi</button>`;
+  return `<div class="tvs">${Object.entries(MODES).map(([k, m]) => { const t = travel(p, k); return `<a class="tvm${k === tmode ? " on" : ""}" href="${esc(dirLink(p, k))}" target="_blank" rel="noopener"><span>${m[0]}</span><b>${fmtMin(t.min)}</b><small>${m[1]} · ${fmtKm(t.km)}</small></a>`; }).join("")}</div>
+    <p class="hint">Từ ${esc(origin.name)} · ước tính, chạm một ô để mở chỉ đường Google Maps. <button class="linkbtn" data-act="origin">Đổi</button></p>`;
+}
+function placeInfoHtml(p) {
+  const addr = p.address || [p.area, p.district, p.region].filter(Boolean).join(", ");
+  return `<div class="pinfo">
+    <div class="pa">${I.pin}<span>${addr ? esc(addr) : "<i>Chưa có địa chỉ</i>"}</span></div>
+    ${travelBox(p)}
+    <div class="btns"><a class="pill primary" href="${esc(dirLink(p))}" target="_blank" rel="noopener">${I.dir}Chỉ đường</a><a class="pill" href="${esc(mapLink(p))}" target="_blank" rel="noopener">${I.map}Xem trên Google Maps</a></div></div>`;
+}
+function nearSections(list, level) {
+  if (!origin) return `<div class="empty">${originBar()}</div>`;
+  const a = list.filter(hasXY).map(p => [p, travel(p).km]).sort((x, y) => x[1] - y[1]).map(x => x[0]);
+  const b = list.filter(p => !hasXY(p));
+  return `<div class="tier"><div class="group-h">Gần ${esc(origin.name)} nhất</div>${a.map(p => rowHtml(p, level)).join("") || `<p class="hint" style="padding:12px 16px">Chưa có địa điểm nào có tọa độ.</p>`}</div>
+    ${b.length ? `<details class="tier nomenu"><summary>${I.chev}<h3>Chưa có tọa độ</h3><span class="n">${b.length}</span></summary>${b.map(p => rowHtml(p, level)).join("")}</details>` : ""}`;
+}
+
+/* ---------- nhập danh sách chia sẻ / đang theo dõi (Takeout không xuất các danh sách này) ---------- */
+function listIdFrom(s) {
+  s = String(s || "").trim();
+  const m = s.match(/!2s([A-Za-z0-9_-]{12,})/) || s.match(/[?&](?:id|list)=([A-Za-z0-9_-]{12,})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{16,}$/.test(s) ? s : "";
+}
+const listDataUrl = (id, v = 0) => "https://www.google.com/maps/preview/entitylist/getlist?authuser=0&hl=vi&gl=vn&pb=" + (v ? `!1m1!1s${id}!2e2!3e2!4i500!16b1` : `!1m4!1s${id}!2e1!3m1!1e1!2e2!3e2!4i2000!16b1`);
+function cidUrl(s) { const m = /0x[0-9a-f]+:(0x[0-9a-f]+)/i.exec(s || ""); try { return m ? "https://maps.google.com/?cid=" + BigInt(m[1]).toString() : ""; } catch (e) { return ""; } }
+/* đọc dữ liệu thô của Google (bắt đầu bằng )]}') — tìm từng địa điểm theo hình dạng dữ liệu */
+function parseGoogleList(text) {
+  const i = text.indexOf("["); if (i < 0) throw new Error("không thấy dữ liệu — hãy chép toàn bộ trang");
+  const j = JSON.parse(text.slice(i));
+  const strs = (x, out = []) => { if (typeof x === "string") out.push(x); else if (Array.isArray(x)) x.forEach(y => strs(y, out)); return out; };
+  const xy = x => { if (!Array.isArray(x)) return null; if (x.length >= 4 && typeof x[2] === "number" && typeof x[3] === "number" && Math.abs(x[2]) <= 90 && Math.abs(x[3]) <= 180 && (x[2] || x[3])) return { lat: x[2], lng: x[3] }; for (const y of x) { const r = xy(y); if (r) return r; } return null; };
+  let items = j && j[0] && Array.isArray(j[0][8]) ? j[0][8] : null;
+  if (!items) { // dự phòng: mảng lớn nhất có phần tử chứa tọa độ
+    let best = []; const walk = x => { if (!Array.isArray(x)) return; if (x.length > best.length && x.filter(y => Array.isArray(y) && xy(y)).length > x.length / 2) best = x; x.forEach(walk); };
+    walk(j); items = best;
+  }
+  const listName = j && j[0] && typeof j[0][4] === "string" ? j[0][4] : "";
+  const out = [];
+  for (const it of items) {
+    if (!Array.isArray(it)) continue;
+    const c = xy(it[1]) || xy(it);
+    const all = strs(it);
+    const name = typeof it[2] === "string" && it[2] ? it[2] : all.find(s => s.length > 1 && !/^0x|^https?:/.test(s)) || "";
+    const inner = strs(it[1] || []);
+    const address = inner.filter(s => s.includes(",") && s !== name && !/^https?:/.test(s)).sort((a, b) => b.length - a.length)[0] || "";
+    const fid = all.find(s => /^0x[0-9a-f]+:0x[0-9a-f]+$/i.test(s)) || "";
+    const note = typeof it[3] === "string" ? it[3] : "";
+    if (!name && !c) continue;
+    out.push({ name, address, note, lat: c ? c.lat : null, lng: c ? c.lng : null, url: cidUrl(fid) || (c ? `https://www.google.com/maps/search/${encodeURIComponent(name)}/@${c.lat},${c.lng},17z` : "") });
+  }
+  return { listName, places: out };
+}
+function openSharedImport(box) {
+  box.innerHTML = `<p>Danh sách bạn <b>theo dõi / được chia sẻ</b> (như “nhăm nhăm”, “Q3 - PN - TB”) <b>không có trong Google Takeout</b>. Nhập từng danh sách như sau — nên làm trên <b>máy tính</b>:</p>
+    <ol class="steps"><li>Trong app Google Maps: Đã lưu → bấm <b>⋯</b> cạnh danh sách → <b>Chia sẻ</b> → sao chép link, gửi sang máy tính.</li>
+      <li>Mở link đó bằng trình duyệt máy tính. Khi bản đồ hiện danh sách, <b>chép địa chỉ trên thanh địa chỉ</b> (có đoạn <code>!2s…</code>) và dán vào ô dưới.</li></ol>
+    <label class="fld">Link danh sách (sau khi đã mở)<input id="slUrl" placeholder="https://www.google.com/maps/@…/data=!4m3!11m2!2s…" autocomplete="off"></label>
+    <label class="fld">Tên danh sách trong sổ<input id="slName" placeholder="VD: nhăm nhăm" list="dlList"></label>
+    <div class="btns"><button class="pill" data-sl="open">${I.map}Mở dữ liệu danh sách</button><button class="pill" data-sl="open2">Thử link dự phòng</button></div>
+    <ol class="steps" start="3"><li>Trang mới hiện một khối chữ dài bắt đầu bằng <code>)]}'</code>. Bấm <b>Ctrl+A</b> rồi <b>Ctrl+C</b> (iPhone: giữ tay → Chọn tất cả → Sao chép).</li><li>Dán vào ô dưới rồi bấm Nhập.</li></ol>
+    <label class="fld">Dữ liệu đã chép<textarea id="slData" rows="4" placeholder=")]}' [[…"></textarea></label>
+    <div class="btns"><button class="pill primary" data-sl="go">${I.check}Nhập danh sách</button></div>
+    <div class="result" id="slRes" hidden></div>`;
+  box.addEventListener("click", e => {
+    const b = e.target.closest("[data-sl]"); if (!b) return;
+    if (b.dataset.sl.startsWith("open")) {
+      const id = listIdFrom($("#slUrl", box).value);
+      if (!id) return toast("Chưa thấy mã danh sách (đoạn !2s…) trong link — mở link bằng trình duyệt máy tính rồi chép lại");
+      window.open(listDataUrl(id, b.dataset.sl === "open2" ? 1 : 0), "_blank", "noopener");
+      return;
+    }
+    const res = $("#slRes", box); res.hidden = false;
+    try {
+      const r = parseGoogleList($("#slData", box).value);
+      if (!r.places.length) throw new Error("không đọc được địa điểm nào");
+      const list = $("#slName", box).value.trim() || r.listName || "Danh sách chia sẻ";
+      const out = { add: 0, upd: 0 };
+      for (const p of r.places) upsert({ ...p, src: "list" }, list, out);
+      save(); render();
+      res.innerHTML = `<b>Xong!</b> Danh sách <b>${esc(list)}</b>: thêm mới ${out.add}, cập nhật ${out.upd} (đọc được ${r.places.length} địa điểm). <a href="${hashFor([], { l: list, p: null, c: "" })}" data-close>Mở danh sách ›</a>`;
+    } catch (err) { res.innerHTML = `Lỗi: ${esc(err.message)}. Hãy chắc là đã chép <b>toàn bộ</b> trang dữ liệu.`; }
+  });
+}
+
+/* ---------- tìm địa chỉ hàng loạt cho mục chưa có vùng ---------- */
+async function gGeocode(p) {
+  const key = cfg("placesApiKey");
+  const body = { textQuery: [p.name, p.address].filter(Boolean).join(", "), languageCode: "vi", regionCode: "VN", pageSize: 1 };
+  if (hasXY(p)) body.locationBias = { circle: { center: { latitude: p.lat, longitude: p.lng }, radius: 1000 } };
+  const r = await fetch("https://places.googleapis.com/v1/places:searchText", { method: "POST", headers: { "X-Goog-Api-Key": key, "Content-Type": "application/json", "X-Goog-FieldMask": "places.id,places.formattedAddress,places.location,places.addressComponents" }, body: JSON.stringify(body) });
+  const j = await r.json(); if (!r.ok) throw new Error((j.error && j.error.message) || r.status);
+  const g = j.places && j.places[0]; if (!g) return null;
+  const loc = parseAddress(g.formattedAddress || "");
+  const comp = t => ((g.addressComponents || []).find(c => (c.types || []).includes(t)) || {}).longText || "";
+  return {
+    gid: g.id, address: g.formattedAddress || "", lat: g.location ? g.location.latitude : null, lng: g.location ? g.location.longitude : null,
+    region: loc.region || normProvince(comp("administrative_area_level_1")),
+    district: loc.district || normUnit(comp("administrative_area_level_2") || comp("locality")),
+    area: loc.area || normUnit(comp("sublocality_level_1") || comp("administrative_area_level_3")),
+  };
+}
+async function fillAddresses(todo, onStep, stop) {
+  const useG = !!cfg("placesApiKey"); let ok = 0;
+  for (let i = 0; i < todo.length && !stop(); i++) {
+    const p = todo[i]; onStep(i, p);
+    try {
+      const r = useG ? await gGeocode(p) : await lookup(p);
+      if (r && (r.region || r.address)) {
+        if (r.gid) p.gid = r.gid;
+        if (!hasXY(p) && r.lat != null) { p.lat = r.lat; p.lng = r.lng; }
+        if (!p.address && r.address) p.address = r.address;
+        for (const f of FIELDS) if (r[f]) p[f] = r[f];
+        ok++; if (ok % 10 === 0) save();
+      }
+    } catch (err) { if (useG && /API key|PERMISSION|403|billing/i.test(err.message)) throw err; }
+    await new Promise(r => setTimeout(r, useG ? 120 : 1100));
+  }
+  save();
+  return ok;
+}
+
+function openFill() {
+  const todo = db.places.filter(p => !p.region && !notPlace(p));
+  const useG = !!cfg("placesApiKey");
+  openModal(`${dlgHead("Tìm địa chỉ tự động")}
+    <p>${todo.length} địa điểm chưa có vùng / quận / phường.</p>
+    ${useG ? `<p class="hint">Dùng <b>Google Places</b> (khóa trong Cài đặt → Nâng cao): tìm theo tên quán, lấy địa chỉ + tọa độ. Nhanh, chính xác; ${todo.length} lượt nằm trong hạn mức miễn phí hằng tháng của Google.</p>`
+      : `<p class="hint">Chưa có khóa Google Places nên dùng <b>OpenStreetMap</b> (miễn phí, 1 mục/giây, ~${Math.ceil(todo.length / 60)} phút). Quán nhỏ thường <b>không tìm được theo tên</b> — mục có tọa độ thì chắc chắn tìm được. Muốn chính xác: thêm khóa Places API (xem README).</p>`}
+    <div class="progress" id="fProg" hidden><i></i></div><p class="hint" id="fHint"></p>
+    <div class="btns"><button class="pill primary" data-f="go" ${todo.length ? "" : "disabled"}>${I.wand}Bắt đầu</button></div>
+    <p class="hint">Có thể đóng hộp này để dừng; lần sau bấm lại sẽ làm tiếp các mục còn thiếu.</p>`, "Tìm địa chỉ");
+  let stop = false; modalClose = () => { stop = true; render(); };
+  modalBody.addEventListener("click", async e => {
+    const b = e.target.closest("[data-f]"); if (!b) return;
+    b.disabled = true; const bar = $("#fProg", modalBody), hint = $("#fHint", modalBody); bar.hidden = false;
+    try {
+      const ok = await fillAddresses(todo, (i, p) => { hint.textContent = `Đang tìm ${i + 1}/${todo.length}: ${p.name}`; bar.firstChild.style.width = (i / todo.length) * 100 + "%"; }, () => stop);
+      bar.firstChild.style.width = "100%"; hint.textContent = `Xong: tìm được ${ok}/${todo.length} mục.${ok < todo.length ? " Mục còn lại: mở ô Chưa phân vùng → Chọn nhiều → Gán vùng." : ""}`;
+    } catch (err) { hint.textContent = "Dừng vì lỗi Google: " + err.message; }
+  });
+}
+
 /* ---------- dữ liệu mẫu ---------- */
 function loadDemo() {
   const D = [
@@ -1483,6 +1727,9 @@ document.addEventListener("click", e => {
   else if (act === "manual") openImport("manual");
   else if (act === "addhere") { const pre = {}; FIELDS.forEach((f, i) => pre[f] = st.path[i] || ""); openImport("manual", pre); }
   else if (act === "demo") loadDemo();
+  else if (act === "origin") openOrigin();
+  else if (act === "fill") openFill();
+  else if (act === "sharedlist") openImport("shared");
   else if (act === "deljunk") { const n = db.places.filter(notPlace).length; askConfirm(`Xóa ${n} mục không phải địa điểm (ảnh, bài viết, trang web)? Các địa điểm thật vẫn giữ nguyên.`, "Xóa").then(ok => { if (ok) { db.places = db.places.filter(p => !notPlace(p)); save(); go([]); toast(`Đã xóa ${n} mục`); } }); }
   else if (act === "cleardemo") { db.places = db.places.filter(p => p.src !== "demo"); save(); go([]); toast("Đã xóa dữ liệu mẫu"); }
   else if (act === "up") up();
@@ -1638,6 +1885,7 @@ function setupApp() {
   }
 }
 
+if (origin && origin.type === "here" && Date.now() - (origin.at || 0) > 15 * 60e3) hereNow(true).then(() => render()).catch(() => {});
 authReturn(); setTheme(lsGet("sodiadiem.theme") || "pastel"); load(); readHash(); render(); setupApp(); setupLightbox(); setSync(signedIn() ? "busy" : "off"); afterAuth();
 window.__sodiadiem = { parseAddress, parseMenu, guessCat, menuStats, mergeRemote, db: () => db, sync }; // để kiểm thử
 })();
