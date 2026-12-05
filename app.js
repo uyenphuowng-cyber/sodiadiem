@@ -1536,7 +1536,7 @@ function nearSections(list, level) {
 /* ---------- nhập danh sách chia sẻ / đang theo dõi (Takeout không xuất các danh sách này) ---------- */
 function listIdFrom(s) {
   s = String(s || "").trim();
-  const m = s.match(/!2s([A-Za-z0-9_-]{12,})/) || s.match(/[?&](?:id|list)=([A-Za-z0-9_-]{12,})/);
+  const m = s.match(/placelists\/list\/([A-Za-z0-9_-]{12,})/) || s.match(/!2s([A-Za-z0-9_-]{12,})/) || s.match(/[?&](?:id|list)=([A-Za-z0-9_-]{12,})/);
   if (m) return m[1];
   return /^[A-Za-z0-9_-]{16,}$/.test(s) ? s : "";
 }
@@ -1570,34 +1570,52 @@ function parseGoogleList(text) {
   return { listName, places: out };
 }
 function openSharedImport(box) {
-  box.innerHTML = `<p>Danh sách bạn <b>theo dõi / được chia sẻ</b> (như “nhăm nhăm”, “Q3 - PN - TB”) <b>không có trong Google Takeout</b>. Nhập từng danh sách như sau — nên làm trên <b>máy tính</b>:</p>
-    <ol class="steps"><li>Trong app Google Maps: Đã lưu → bấm <b>⋯</b> cạnh danh sách → <b>Chia sẻ</b> → sao chép link, gửi sang máy tính.</li>
-      <li>Mở link đó bằng trình duyệt máy tính. Khi bản đồ hiện danh sách, <b>chép địa chỉ trên thanh địa chỉ</b> (có đoạn <code>!2s…</code>) và dán vào ô dưới.</li></ol>
-    <label class="fld">Link danh sách (sau khi đã mở)<input id="slUrl" placeholder="https://www.google.com/maps/@…/data=!4m3!11m2!2s…" autocomplete="off"></label>
-    <label class="fld">Tên danh sách trong sổ<input id="slName" placeholder="VD: nhăm nhăm" list="dlList"></label>
-    <div class="btns"><button class="pill" data-sl="open">${I.map}Mở dữ liệu danh sách</button><button class="pill" data-sl="open2">Thử link dự phòng</button></div>
-    <ol class="steps" start="3"><li>Trang mới hiện một khối chữ dài bắt đầu bằng <code>)]}'</code>. Bấm <b>Ctrl+A</b> rồi <b>Ctrl+C</b> (iPhone: giữ tay → Chọn tất cả → Sao chép).</li><li>Dán vào ô dưới rồi bấm Nhập.</li></ol>
-    <label class="fld">Dữ liệu đã chép<textarea id="slData" rows="4" placeholder=")]}' [[…"></textarea></label>
-    <div class="btns"><button class="pill primary" data-sl="go">${I.check}Nhập danh sách</button></div>
+  box.innerHTML = `<p>Danh sách bạn <b>theo dõi / được chia sẻ</b> (như “nhăm nhăm”, “Q3 - PN - TB”) <b>không có trong Google Takeout</b>. Nhập từng danh sách theo 3 bước — làm trên <b>máy tính</b> (Chrome/Edge):</p>
+    <div class="stp"><b>Bước 1.</b> Dán link chia sẻ của danh sách (lấy trong app Google Maps: Đã lưu → <b>⋯</b> → <b>Chia sẻ</b>).
+      <div class="row2"><input id="slUrl" placeholder="https://maps.app.goo.gl/…" autocomplete="off"><button class="pill" data-sl="paste1">Dán</button></div>
+      <div id="slStep1" class="hint"></div></div>
+    <div class="stp"><b>Bước 2.</b> <button class="pill primary" data-sl="open" id="slOpen" disabled>${I.map}Mở dữ liệu danh sách</button> <button class="linkbtn" data-sl="open2">thử link dự phòng</button>
+      <p class="hint">Tab mới hiện một khối chữ dài bắt đầu bằng <code>)]}'</code>. Bấm <b>Ctrl+A</b> → <b>Ctrl+C</b> rồi quay lại tab này.<br>Nếu tab mới báo lỗi / trang trắng: bấm “thử link dự phòng”.</p></div>
+    <div class="stp"><b>Bước 3.</b> Dán dữ liệu vừa chép:
+      <div class="row2"><textarea id="slData" rows="3" placeholder=")]}' [[…"></textarea><button class="pill" data-sl="paste2">Dán</button></div>
+      <label class="fld">Tên danh sách trong sổ<input id="slName" placeholder="VD: nhăm nhăm" list="dlList"></label>
+      <button class="pill primary" data-sl="go">${I.check}Nhập danh sách</button></div>
     <div class="result" id="slRes" hidden></div>`;
+  const url = $("#slUrl", box), s1 = $("#slStep1", box), openB = $("#slOpen", box);
+  const check = () => {
+    const v = url.value.trim(), id = listIdFrom(v);
+    openB.disabled = !id;
+    if (!v) s1.innerHTML = "";
+    else if (id) s1.innerHTML = `✓ Đã nhận mã danh sách <code>${esc(id.slice(0, 10))}…</code> — sang bước 2.`;
+    else if (/goo\.gl|maps\.app/.test(v)) s1.innerHTML = `Đây là link rút gọn — trang này không tự mở được. <a href="${esc(v)}" target="_blank" rel="noopener"><b>Bấm vào đây để mở link</b></a>, đợi bản đồ hiện danh sách bên trái, rồi <b>chép địa chỉ trên thanh địa chỉ của tab đó</b> (dài, có <code>placelists</code> hoặc <code>!2s</code>) và dán đè vào ô trên.`;
+    else s1.innerHTML = `Chưa thấy mã danh sách trong link này. Link đúng có dạng <code>…/maps/placelists/list/…</code> hoặc chứa <code>!2s…</code>.`;
+  };
+  url.addEventListener("input", check);
+  const paste = async el => { try { el.value = await navigator.clipboard.readText(); el.dispatchEvent(new Event("input")); } catch (e) { el.focus(); toast("Trình duyệt chặn — bấm Ctrl+V vào ô"); } };
   box.addEventListener("click", e => {
     const b = e.target.closest("[data-sl]"); if (!b) return;
-    if (b.dataset.sl.startsWith("open")) {
-      const id = listIdFrom($("#slUrl", box).value);
-      if (!id) return toast("Chưa thấy mã danh sách (đoạn !2s…) trong link — mở link bằng trình duyệt máy tính rồi chép lại");
-      window.open(listDataUrl(id, b.dataset.sl === "open2" ? 1 : 0), "_blank", "noopener");
+    const k = b.dataset.sl;
+    if (k === "paste1") return paste(url);
+    if (k === "paste2") return paste($("#slData", box));
+    if (k.startsWith("open")) {
+      const id = listIdFrom(url.value);
+      if (!id) { check(); return toast("Làm xong bước 1 trước"); }
+      window.open(listDataUrl(id, k === "open2" ? 1 : 0), "_blank", "noopener");
       return;
     }
     const res = $("#slRes", box); res.hidden = false;
+    const raw = $("#slData", box).value.trim();
+    if (!raw) { res.innerHTML = "Ô bước 3 còn trống — làm bước 2 để lấy dữ liệu rồi dán vào."; return; }
+    if (/^https?:\/\//.test(raw)) { res.innerHTML = "Ô bước 3 cần <b>khối dữ liệu</b> (bắt đầu bằng <code>)]}'</code>), không phải link. Link dán ở bước 1."; return; }
     try {
-      const r = parseGoogleList($("#slData", box).value);
+      const r = parseGoogleList(raw);
       if (!r.places.length) throw new Error("không đọc được địa điểm nào");
       const list = $("#slName", box).value.trim() || r.listName || "Danh sách chia sẻ";
       const out = { add: 0, upd: 0 };
       for (const p of r.places) upsert({ ...p, src: "list" }, list, out);
       save(); render();
       res.innerHTML = `<b>Xong!</b> Danh sách <b>${esc(list)}</b>: thêm mới ${out.add}, cập nhật ${out.upd} (đọc được ${r.places.length} địa điểm). <a href="${hashFor([], { l: list, p: null, c: "" })}" data-close>Mở danh sách ›</a>`;
-    } catch (err) { res.innerHTML = `Lỗi: ${esc(err.message)}. Hãy chắc là đã chép <b>toàn bộ</b> trang dữ liệu.`; }
+    } catch (err) { res.innerHTML = `Lỗi: ${esc(err.message)}. Hãy chắc là đã chép <b>toàn bộ</b> trang dữ liệu (Ctrl+A rồi Ctrl+C). Nếu vẫn lỗi, chụp màn hình tab dữ liệu gửi cho người làm app.`; }
   });
 }
 
